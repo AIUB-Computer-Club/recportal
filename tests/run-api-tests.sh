@@ -43,8 +43,12 @@ define('DB_HOST', '$DB_HOST;port=$DB_PORT');
 define('DB_NAME', '$DB_NAME');
 define('DB_USER', '$DB_USER');
 define('DB_PASSWORD', '${DB_PASSWORD:-}');
-// The second test server sets TEST_SESSION_IDLE to check session expiry quickly.
-if (getenv('TEST_SESSION_IDLE')) define('SESSION_IDLE_SECONDS', (int) getenv('TEST_SESSION_IDLE'));
+// The second test server sets TEST_SESSION_IDLE to check session expiry quickly. It gets its own
+// data folder: its 2-second session cleanup must not delete the main server's sessions.
+if (getenv('TEST_SESSION_IDLE')) {
+    define('SESSION_IDLE_SECONDS', (int) getenv('TEST_SESSION_IDLE'));
+    define('APP_DATA_DIR', __DIR__ . '/../data-short-session');
+}
 // Emails are written to data/mail-log/ instead of being sent, with no pacing.
 define('MAIL_TRANSPORT', 'log');
 define('MAIL_PER_MINUTE', 1000);
