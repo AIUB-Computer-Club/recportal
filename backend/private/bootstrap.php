@@ -10,6 +10,8 @@ const JSON_FLAGS = JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
 const APP_TIMEZONE = 'Asia/Dhaka';
 date_default_timezone_set(APP_TIMEZONE);
 
+const PRIVATE_DIR = __DIR__;
+
 // Optional overrides live in config.php; these are the defaults.
 if (!defined('SESSION_IDLE_SECONDS')) define('SESSION_IDLE_SECONDS', 12 * 3600);
 // Runtime data (sessions, mail logs, locks) sits next to private/, which every deploy replaces.

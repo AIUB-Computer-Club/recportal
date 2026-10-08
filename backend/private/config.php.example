@@ -1,7 +1,22 @@
 <?php
-// Copy to config.php (same folder, OUTSIDE the web root) and fill in the cPanel database details.
+// Copy to config.php (same folder, never web-accessible) and fill in the cPanel details.
 // Never commit or upload config.php anywhere public.
 define('DB_HOST', 'localhost');
 define('DB_NAME', 'cpaneluser_recruitment');
 define('DB_USER', 'cpaneluser_recruitment');
 define('DB_PASSWORD', 'CHANGE_THIS_PASSWORD');
+
+// --- Optional settings (defaults shown) ---
+// define('SESSION_IDLE_SECONDS', 12 * 3600);   // sign boards out after 12 h without activity
+
+// Email to applicants. Sent with PHP mail() like the WordPress site's Forminator emails.
+// define('MAIL_FROM_ADDRESS', 'noreply@recruitment.aiubcc.org');
+// define('MAIL_FROM_NAME', 'AIUB Computer Club');
+// define('MAIL_PER_MINUTE', 3);                 // pace; ~180/hour at most
+// define('MAIL_MIN_GAP_SECONDS', 10);           // random gap between two emails
+// define('MAIL_MAX_GAP_SECONDS', 25);
+
+// Bounce tracking: the password of the noreply mailbox (cPanel → Email Accounts).
+// Without these, emails still send; bounces are just not detected.
+// define('MAIL_IMAP_USER', 'noreply@recruitment.aiubcc.org');
+// define('MAIL_IMAP_PASSWORD', '');

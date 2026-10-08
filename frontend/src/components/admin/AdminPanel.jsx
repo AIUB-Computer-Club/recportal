@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
-import { CalendarRange, History, Users } from 'lucide-react';
+import { CalendarRange, History, Mail, Users } from 'lucide-react';
 import SeasonsTab from './SeasonsTab';
 import AccountsTab from './AccountsTab';
 import ActivityTab from './ActivityTab';
+import EmailsTab from './emails/EmailsTab';
 
 const TABS = [
   { id: 'seasons', label: 'Seasons', icon: CalendarRange },
   { id: 'accounts', label: 'Accounts', icon: Users },
+  { id: 'emails', label: 'Emails', icon: Mail },
   { id: 'activity', label: 'Activity', icon: History }
 ];
 const TAB_STORAGE_KEY = 'recportal_admin_tab';
@@ -62,6 +64,7 @@ export default function AdminPanel({ currentUser }) {
       <div role="tabpanel" id={`admin-panel-${tab}`} aria-labelledby={`admin-tab-${tab}`}>
         {tab === 'seasons' && <SeasonsTab />}
         {tab === 'accounts' && <AccountsTab currentUser={currentUser} />}
+        {tab === 'emails' && <EmailsTab />}
         {tab === 'activity' && <ActivityTab />}
       </div>
     </div>

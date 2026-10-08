@@ -20,7 +20,21 @@ const ACTION_LABELS = {
   user_activate: 'Account enabled',
   user_deactivate: 'Account disabled',
   cli_create_admin: 'Admin created (SSH)',
-  cli_reset_admin: 'Admin reset (SSH)'
+  cli_reset_admin: 'Admin reset (SSH)',
+  email_template_create: 'Email template created',
+  email_template_update: 'Email template edited',
+  email_template_delete: 'Email template deleted',
+  email_create: 'Email prepared',
+  email_edit: 'Email text edited',
+  email_send: 'Emails sent',
+  email_test: 'Test email sent',
+  email_pause: 'Email paused',
+  email_resume: 'Email resumed',
+  email_cancel: 'Email cancelled',
+  email_retry_failed: 'Failed emails retried',
+  email_discard_drafts: 'Email drafts discarded',
+  email_delete: 'Email deleted',
+  email_export: 'Email tracking exported'
 };
 
 const actionLabel = (action) => ACTION_LABELS[action] || action.replace(/_/g, ' ');

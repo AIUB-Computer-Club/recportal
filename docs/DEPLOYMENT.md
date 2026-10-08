@@ -25,7 +25,14 @@ Pull requests run only the test job. You can also start a run by hand from the A
   public/      web root of recportal.aiubcc.org — refuses any other hostname
   private/     bootstrap.php, migrate.php, create-admin.php, migrations/, config.php   (deny all)
   backups/     public.prev/ + private.prev/ from the previous deploy                   (deny all)
-  data/        sessions (12 h idle limit), runtime files — kept across deploys         (deny all)
+  data/        sessions (12 h idle limit), mail locks, mail-cron.log — kept across deploys (deny all)
+```
+
+Cron (installed by every deploy; only lines ending in `# recportal-cron` are managed):
+
+```
+* * * * *     php …/private/send-mail.php      sends queued emails, ~3 per minute
+*/10 * * * *  php …/private/check-bounces.php  marks bounced emails (needs the mailbox below)
 ```
 
 - Database: `<db_name>`, user `<db_user>`. The credentials exist only in `private/config.php` on the server.
@@ -36,7 +43,7 @@ Pull requests run only the test job. You can also start a run by hand from the A
 - [x] Subdomain `recportal.aiubcc.org` → `public_html/recportal/public`, PHP 8.2, AutoSSL
 - [x] Database + user + `private/config.php`
 - [x] Deploy key: a public key with the `restrict` option in `~/.ssh/authorized_keys` (comment `github-actions-recportal-deploy`)
-- [ ] **GitHub repo secrets.** In the repo, go to Settings → Secrets and variables → Actions → *New repository secret*:
+- [x] **GitHub repo secrets.** In the repo, go to Settings → Secrets and variables → Actions → *New repository secret*:
 
   | Secret | Value |
   |---|---|
@@ -47,11 +54,26 @@ Pull requests run only the test job. You can also start a run by hand from the A
   | `DEPLOY_SSH_USER` | your-ssh-user |
 
 - [ ] **Optional: an approval gate.** Settings → Environments → `production` → *Required reviewers*. With this on, every deploy waits for a click.
-- [ ] **First super admin.** Run this over SSH; it prompts for the password:
+- [x] **First super admin.** Run this over SSH; it prompts for the password:
   ```bash
   ssh -t host php ~/public_html/recportal/private/create-admin.php <username> Your Name
   ```
   The same command resets the password of an existing account, for example if someone gets locked out. Board accounts are created in the web Admin panel.
+
+## Email to applicants
+
+Emails are sent from `noreply@recruitment.aiubcc.org` with PHP `mail()`, which is the same way the WordPress site's Forminator sends its confirmations. The server's mail system adds DKIM and relays through MailChannels, and SPF and DKIM for `recruitment.aiubcc.org` already pass.
+
+- **Nothing is sent until a super admin clicks Send.** "Prepare" only creates drafts to review.
+- **The pace is about 3 per minute,** with random gaps. Change it with `MAIL_PER_MINUTE` in `private/config.php`.
+- **Each email is tracked:** queued, then sent, bounced or failed. Admin → Emails → *Open tracking*, or export the CSV.
+- **Bounce detection** needs the mailbox `noreply@recruitment.aiubcc.org` (cPanel → Email Accounts). Put its password in `private/config.php`:
+  ```php
+  define('MAIL_IMAP_USER', 'noreply@recruitment.aiubcc.org');
+  define('MAIL_IMAP_PASSWORD', '…');
+  ```
+  Bounces are then filed into `INBOX.Bounces`, and anything else (replies) into `INBOX.Other`.
+- **Before each real batch,** send a test to a Gmail address and check "Show original" for SPF, DKIM and DMARC: PASS.
 
 ## Manual deploy (fallback)
 

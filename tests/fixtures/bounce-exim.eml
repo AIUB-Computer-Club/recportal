@@ -1,0 +1,23 @@
+Return-path: <>
+Envelope-to: noreply@recruitment.aiubcc.org
+From: Mail Delivery System <Mailer-Daemon@server.example.net>
+To: noreply@recruitment.aiubcc.org
+Subject: Mail delivery failed: returning message to sender
+
+This message was created automatically by mail delivery software.
+
+A message that you sent could not be delivered to one or more of its
+recipients. This is a permanent error. The following address(es) failed:
+
+  someone@deadmailbox.example
+    host mx.deadmailbox.example [192.0.2.1]
+    SMTP error from remote mail server after RCPT TO:<someone@deadmailbox.example>:
+    550 5.1.1 <someone@deadmailbox.example>: Recipient address rejected: User unknown
+
+------ This is a copy of the message, including all the headers. ------
+
+From: "AIUB Computer Club" <noreply@recruitment.aiubcc.org>
+Subject: Your viva slot
+X-RecPortal-Message: 77
+
+Hi there

@@ -68,6 +68,15 @@ export const api = {
     return request(`audit.php${query ? `?${query}` : ''}`);
   },
 
+  emailTemplates: () => request('email-templates.php'),
+  emailTemplateAction: (body) => request('email-templates.php', { method: 'POST', body }),
+  emails: () => request('email-campaigns.php'),
+  emailDetail: (id) => request(`email-campaigns.php?view=detail&id=${id}`),
+  emailPlaceholders: () => request('email-campaigns.php?view=placeholders'),
+  emailApplicants: () => request('email-campaigns.php?view=applicants'),
+  emailAction: (body) => request('email-campaigns.php', { method: 'POST', body }),
+  emailExportUrl: (campaignId) => `/api/export.php?type=emails&campaign=${campaignId}`,
+
   users: () => request('users.php'),
   userAction: (body) => request('users.php', { method: 'POST', body })
 };

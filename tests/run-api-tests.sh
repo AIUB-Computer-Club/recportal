@@ -45,6 +45,11 @@ define('DB_USER', '$DB_USER');
 define('DB_PASSWORD', '${DB_PASSWORD:-}');
 // The second test server sets TEST_SESSION_IDLE to check session expiry quickly.
 if (getenv('TEST_SESSION_IDLE')) define('SESSION_IDLE_SECONDS', (int) getenv('TEST_SESSION_IDLE'));
+// Emails are written to data/mail-log/ instead of being sent, with no pacing.
+define('MAIL_TRANSPORT', 'log');
+define('MAIL_PER_MINUTE', 1000);
+define('MAIL_MIN_GAP_SECONDS', 0);
+define('MAIL_MAX_GAP_SECONDS', 0);
 EOF
 
 echo "==> Migrations (twice, to check they are idempotent)"
@@ -67,9 +72,12 @@ for p in "$PORT" "$SHORT_PORT"; do
   done
 done
 
-echo "==> Tests"
+echo "==> Bounce parser tests"
 status=0
-API_BASE="http://127.0.0.1:$PORT" SHORT_SESSION_BASE="http://127.0.0.1:$SHORT_PORT" node "$ROOT/tests/api.test.mjs" || status=$?
+"$PHP" "$ROOT/tests/bounce.test.php" || status=$?
+
+echo "==> API tests"
+PHP_BIN="$PHP" WORK_DIR="$WORK" API_BASE="http://127.0.0.1:$PORT" SHORT_SESSION_BASE="http://127.0.0.1:$SHORT_PORT" node "$ROOT/tests/api.test.mjs" || status=$?
 
 if [ -s "$WORK/php-errors.log" ]; then
   echo "==> PHP error log"

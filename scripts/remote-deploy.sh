@@ -58,6 +58,16 @@ chmod 700 "$APP_DIR/data"
 echo "==> Running database migrations"
 php "$APP_DIR/private/migrate.php" || rollback "Migration failed"
 
+echo "==> Scheduling email jobs (cron)"
+# Only lines tagged with the marker are managed here; every other cron line is left as is.
+CRON_MARK="# recportal-cron"
+PHP_BIN="$(command -v php)"
+{
+  { crontab -l 2>/dev/null || true; } | { grep -vF "$CRON_MARK" || true; }
+  echo "* * * * * $PHP_BIN $APP_DIR/private/send-mail.php >> $APP_DIR/data/mail-cron.log 2>&1 $CRON_MARK"
+  echo "*/10 * * * * $PHP_BIN $APP_DIR/private/check-bounces.php >> $APP_DIR/data/mail-cron.log 2>&1 $CRON_MARK"
+} | crontab -
+
 echo "==> Carrying over cPanel PHP settings"
 if [ -f "$APP_DIR/public/.htaccess" ]; then
   awk '/^# (php -- )?BEGIN cPanel-generated/{keep=1} keep{print} /^# (php -- )?END cPanel-generated/{keep=0; print ""}' \

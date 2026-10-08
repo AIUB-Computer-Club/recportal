@@ -3,6 +3,8 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
 import { parseApplicantsCsv } from '../frontend/src/utils/csvParser.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -139,9 +141,9 @@ check('admin sees board evaluations', r.json.evaluations[a0]?.status === 'select
 
 // --- re-upload: modify one, remove last ---
 const modified = applicants.slice(0, -1).map((a) => (a.id === a1 ? { ...a, department: 'CHANGED' } : a));
-r = await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'v2.csv', applicants: modified, dryRun: true } });
+r = await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'v2.csv', applicants: modified, mode: 'replace', dryRun: true } });
 check('re-upload preview: 1 removed, 0 added', r.json.removed === 1 && r.json.added === 0, JSON.stringify(r.json).slice(0, 200));
-await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'v2.csv', applicants: modified } });
+await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'v2.csv', applicants: modified, mode: 'replace' } });
 r = await board.req('/api/applicants.php');
 check('removed applicant hidden', r.json.applicants.length === uploadedCount - 1 && !r.json.applicants.some((a) => a.id === last));
 check('modified data updated', r.json.applicants.find((a) => a.id === a1).department === 'CHANGED');
@@ -272,6 +274,148 @@ if (SHORT_SESSION_BASE) {
 } else {
   console.log('SKIP  session expiry (SHORT_SESSION_BASE not set)');
 }
+
+// --- upload modes and "new" applicants ---
+const newcomer = { ...applicants[2], id: '24-59999-9', rawId: '24-59999-9', fullName: 'Late Comer', firstName: 'Late', email: 'late.comer@example.com', _raw: { ...applicants[2]._raw, ID: '24-59999-9', 'First Name (AIUB Format)': 'Late', 'Last Name (AIUB Format)': 'Comer', 'Email Address': 'late.comer@example.com', Slot: '11 Oct, 9:00 AM' } };
+r = await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'late.csv', applicants: [newcomer], dryRun: true } });
+check('add mode is the default and removes nobody', r.json.mode === 'add' && r.json.added === 1 && r.json.removed === 0, JSON.stringify(r.json));
+r = await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'late.csv', applicants: [newcomer] } });
+r = await board.req('/api/applicants.php');
+check('everyone kept after adding one', r.json.applicants.length === uploadedCount + 1);
+check('only the late applicant is marked new', r.json.applicants.filter((a) => a.isNew).map((a) => a.id).join() === '24-59999-9');
+check('late applicant goes to the end', r.json.applicants[r.json.applicants.length - 1].id === '24-59999-9');
+
+// --- email: templates ---
+const PHP_BIN = process.env.PHP_BIN;
+const WORK_DIR = process.env.WORK_DIR;
+const runWorker = () => execFileSync(PHP_BIN, [`${WORK_DIR}/private/send-mail.php`], { encoding: 'utf8' });
+const mailLogDir = `${WORK_DIR}/data/mail-log`;
+const loggedMails = () => (existsSync(mailLogDir) ? readdirSync(mailLogDir).filter((f) => f.endsWith('.eml')) : []);
+const readMail = (id) => readFileSync(`${mailLogDir}/${id}.eml`, 'utf8');
+
+// Selected applicants: a0 already; add a1, the late comer, and the one with a broken email.
+const brokenMail = applicants.find((a) => a.email === 'not-an-email').id;
+for (const id of [a1, '24-59999-9', brokenMail]) {
+  await board.req('/api/evaluations.php', { method: 'POST', body: { studentId: id, status: 'selected' } });
+}
+const selectedCount = 4;
+
+const slotBody = 'Hi {{First Name}},\n\nYour viva is on {{Slot}} in {{ venue }}.\nPlease bring your student ID ({{Student ID}}).\n\nAIUB Computer Club';
+r = await admin.req('/api/email-templates.php', { method: 'POST', body: { action: 'create', name: 'Viva slot', subject: 'Your viva slot, {{First Name}}', body: slotBody } });
+check('create template', r.status === 200, r.text);
+const templateId = r.json.id;
+r = await admin.req('/api/email-templates.php', { method: 'POST', body: { action: 'create', name: '', subject: 'x', body: 'y' } });
+check('template needs a name', r.status === 422);
+r = await admin.req('/api/email-templates.php', { method: 'POST', body: { action: 'create', name: 'Broken', subject: 'Hi', body: 'Your room: {{Room Number}}' } });
+const brokenTemplateId = r.json.id;
+r = await admin.req('/api/email-templates.php');
+check('templates listed', r.json.templates.length === 2);
+r = await board.req('/api/email-templates.php');
+check('board cannot see templates', r.status === 403);
+r = await board.req('/api/email-campaigns.php');
+check('board cannot see emails', r.status === 403);
+
+// --- email: placeholders and preview ---
+r = await admin.req('/api/email-campaigns.php?view=placeholders');
+const labels = r.json.placeholders.map((p) => p.label);
+check('placeholders include CSV columns and built-ins', labels.includes('Slot') && labels.includes('Venue') && labels.includes('First Name') && labels.includes('Season'));
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'preview', subject: 'Hi {{First Name}}', body: slotBody + ' {{Room Number}}', studentId: a0 } });
+check('preview renders one applicant', r.json.studentId === a0 && r.json.body.includes(applicants[0]._raw.Slot) && r.json.body.includes('Room D0201'), r.text.slice(0, 300));
+check('preview flags unknown placeholders', r.json.unknown.includes('Room Number'), JSON.stringify(r.json.unknown));
+
+// --- email: prepare creates drafts only ---
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'prepare', name: 'Room', templateId: brokenTemplateId, statuses: ['selected'] } });
+check('unknown placeholder blocks preparing', r.status === 422 && r.json.unknownPlaceholders.includes('Room Number'), r.text);
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'prepare', name: 'Viva slot', templateId, statuses: ['selected'] } });
+check('prepare drafts selected applicants with valid emails', r.status === 200 && r.json.drafts.length === selectedCount - 1, r.text.slice(0, 300));
+check('invalid email is skipped with a reason', r.json.skipped.length === 1 && r.json.skipped[0].studentId === brokenMail && r.json.skipped[0].reason === 'Invalid email address', JSON.stringify(r.json.skipped));
+check('preview of first draft is rendered', r.json.preview && !r.json.preview.body.includes('{{'));
+const campaignId = r.json.campaignId;
+const draftCount = r.json.drafts.length;
+runWorker();
+check('worker sends nothing before Send is clicked', loggedMails().length === 0);
+r = await admin.req(`/api/email-campaigns.php?view=detail&id=${campaignId}`);
+check('drafts stay drafts', r.json.messages.every((m) => m.status === 'draft') && r.json.campaign.status === 'draft');
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'prepare', name: 'Viva slot', templateId, statuses: ['selected'] } });
+check('duplicate email name refused', r.status === 409);
+
+// --- email: send ---
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'send', campaignId, count: draftCount + 1 } });
+check('send refuses a count that does not match the review', r.status === 409);
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'send', campaignId, count: draftCount } });
+check('send queues the reviewed drafts', r.status === 200 && r.json.queued === draftCount, r.text);
+runWorker();
+r = await admin.req(`/api/email-campaigns.php?view=detail&id=${campaignId}`);
+check('worker sends every queued email', r.json.messages.length === draftCount && r.json.messages.every((m) => m.status === 'sent' && m.sentAt), JSON.stringify(r.json.messages.map((m) => m.status)));
+check('campaign goes idle when done', r.json.campaign.status === 'idle');
+const firstMsg = r.json.messages.find((m) => m.studentId === a0);
+const eml = readMail(firstMsg.id);
+check('email has VERP envelope sender', eml.includes(`X-Envelope-From: noreply+m${firstMsg.id}@recruitment.aiubcc.org`));
+check('email is from the Forminator address', /From: "AIUB Computer Club" <noreply@recruitment\.aiubcc\.org>/.test(eml));
+check('email has text and html parts', eml.includes('Content-Type: text/plain; charset=UTF-8') && eml.includes('Content-Type: text/html; charset=UTF-8'));
+check('slot and venue are filled in', eml.includes(applicants[0]._raw.Slot) && eml.includes('Room D0201') && !eml.includes('{{'));
+check('tracking header present', eml.includes(`X-RecPortal-Message: ${firstMsg.id}`));
+
+// --- email: nobody gets it twice; late additions are offered ---
+r = await admin.req('/api/email-campaigns.php');
+let listed = r.json.campaigns.find((c) => c.id === campaignId);
+check('no one pending after sending (except skipped)', listed.pending === 1 && listed.counts.sent === draftCount, JSON.stringify(listed));
+const late2 = { ...newcomer, id: '24-58888-8', rawId: '24-58888-8', fullName: 'Second Late', firstName: 'Second', email: 'second.late@example.com', _raw: { ...newcomer._raw, ID: '24-58888-8', 'First Name (AIUB Format)': 'Second', 'Email Address': 'second.late@example.com' } };
+await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'late2.csv', applicants: [late2] } });
+await board.req('/api/evaluations.php', { method: 'POST', body: { studentId: '24-58888-8', status: 'selected' } });
+r = await admin.req('/api/email-campaigns.php');
+listed = r.json.campaigns.find((c) => c.id === campaignId);
+check('late applicant shows as pending and new', listed.pending === 2 && listed.pendingNew === 1, JSON.stringify(listed));
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'prepare', campaignId } });
+check('preparing again drafts only the late applicant', r.json.drafts.length === 1 && r.json.drafts[0].studentId === '24-58888-8' && r.json.drafts[0].isNew, JSON.stringify(r.json.drafts));
+const before = loggedMails().length;
+await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'send', campaignId, count: 1 } });
+runWorker();
+check('only one more email sent', loggedMails().length === before + 1);
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'prepare', campaignId } });
+check('nothing left to prepare', r.json.drafts.length === 0);
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'send', campaignId, count: 0 } });
+check('send with nothing prepared is refused', r.status === 422);
+
+// --- email: pause, cancel, discard, delete ---
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'prepare', name: 'Reminder', templateId, statuses: [] } });
+const reminderId = r.json.campaignId;
+const reminderDrafts = r.json.drafts.length;
+check('empty status filter means everyone with a valid email', reminderDrafts === uploadedCount + 2 - 1, `${reminderDrafts}`);
+await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'send', campaignId: reminderId, count: reminderDrafts } });
+await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'pause', campaignId: reminderId } });
+const beforePause = loggedMails().length;
+runWorker();
+check('paused campaign sends nothing', loggedMails().length === beforePause);
+await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'cancel', campaignId: reminderId } });
+r = await admin.req(`/api/email-campaigns.php?view=detail&id=${reminderId}`);
+check('cancel stops all queued emails', r.json.messages.every((m) => m.status === 'cancelled') && r.json.campaign.status === 'idle');
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'prepare', campaignId: reminderId } });
+check('cancelled applicants can be prepared again', r.json.drafts.length === reminderDrafts);
+await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'discard_drafts', campaignId: reminderId } });
+r = await admin.req(`/api/email-campaigns.php?view=detail&id=${reminderId}`);
+check('discard removes drafts', r.json.campaign.counts.draft === 0);
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'delete', campaignId: reminderId } });
+check('unsent campaign can be deleted', r.status === 200);
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'delete', campaignId } });
+check('sent campaign is kept for the record', r.status === 409);
+
+// --- email: test sends, tracking views, export ---
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'test', subject: 'Slot for {{First Name}}', body: slotBody, to: 'me@example.com', studentId: a1 } });
+check('test email sent', r.status === 200, r.text);
+check('test email marked as test', readMail(r.json.id).includes('Subject: [TEST] Slot for'));
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'test', subject: 'x', body: 'y', to: 'nope' } });
+check('test needs a valid address', r.status === 422);
+r = await admin.req('/api/email-campaigns.php');
+check('recent tests listed', r.json.recentTests.length === 1 && r.json.recentTests[0].email === 'me@example.com');
+r = await admin.req('/api/email-campaigns.php?view=applicants');
+const a0Row = r.json.applicants.find((a) => a.studentId === a0);
+check('applicant view shows what each person received', a0Row.emails[campaignId]?.status === 'sent' && r.json.campaigns.some((c) => c.name === 'Viva slot'));
+check('applicant view marks new applicants', r.json.applicants.find((a) => a.studentId === '24-58888-8').isNew === true);
+r = await admin.req(`/api/export.php?type=emails&campaign=${campaignId}`);
+check('tracking CSV export', r.status === 200 && r.text.includes('"Student ID",Name,Email,Status') && r.text.split('\n').filter((l) => l.includes(',sent,')).length === draftCount + 1, r.text.slice(0, 300));
+r = await board.req(`/api/export.php?type=emails&campaign=${campaignId}`);
+check('board cannot export email tracking', r.status === 403);
 
 // --- rate limiting is per username ---
 const attacker = new Client();

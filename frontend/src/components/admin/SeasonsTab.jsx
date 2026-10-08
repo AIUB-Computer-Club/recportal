@@ -206,7 +206,27 @@ function UploadSection({ season, onClose, onUploaded }) {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(null); // { fileName, applicants, preview }
   const [result, setResult] = useState(null);
+  const [mode, setMode] = useState('add');
   const fileInputRef = useRef(null);
+
+  const runPreview = async (fileName, applicants, uploadMode) => {
+    const preview = await api.uploadApplicants({ seasonId: season.id, fileName, applicants, mode: uploadMode, dryRun: true });
+    setPending({ fileName, applicants, preview });
+  };
+
+  const changeMode = async (nextMode) => {
+    setMode(nextMode);
+    if (!pending) return;
+    setBusy(true);
+    setError('');
+    try {
+      await runPreview(pending.fileName, pending.applicants, nextMode);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const processFile = async (file) => {
     if (!file) return;
@@ -221,8 +241,7 @@ function UploadSection({ season, onClose, onUploaded }) {
     try {
       const applicants = await parseApplicantsCsv(file);
       if (applicants.length === 0) throw new Error('No applicant rows found. Check the column headers.');
-      const preview = await api.uploadApplicants({ seasonId: season.id, fileName: file.name, applicants, dryRun: true });
-      setPending({ fileName: file.name, applicants, preview });
+      await runPreview(file.name, applicants, mode);
     } catch (err) {
       setError(err.message || 'Failed to read CSV');
     } finally {
@@ -234,7 +253,7 @@ function UploadSection({ season, onClose, onUploaded }) {
     setBusy(true);
     setError('');
     try {
-      const res = await api.uploadApplicants({ seasonId: season.id, fileName: pending.fileName, applicants: pending.applicants });
+      const res = await api.uploadApplicants({ seasonId: season.id, fileName: pending.fileName, applicants: pending.applicants, mode });
       setResult(res);
       setPending(null);
       onUploaded();
@@ -257,6 +276,25 @@ function UploadSection({ season, onClose, onUploaded }) {
           <X className="w-5 h-5" />
         </button>
       </div>
+
+      <fieldset className="grid gap-2 sm:grid-cols-2">
+        <legend className="sr-only">What does this file contain?</legend>
+        {[
+          { value: 'add', title: 'Add or update', text: 'New applicants are added, existing ones updated. Nobody is removed — use this for a file with only the new rows.' },
+          { value: 'replace', title: 'Replace the list', text: 'The file is the complete list. Applicants missing from it are hidden (their evaluations are kept).' }
+        ].map((option) => (
+          <label
+            key={option.value}
+            className={`flex gap-3 rounded-xl border p-3 cursor-pointer text-sm ${mode === option.value ? 'border-blue-500 bg-blue-500/10' : 'border-slate-700 hover:border-slate-500'}`}
+          >
+            <input type="radio" name="upload-mode" value={option.value} checked={mode === option.value} disabled={busy} onChange={() => changeMode(option.value)} className="mt-1" />
+            <span>
+              <span className="block font-semibold text-white">{option.title}</span>
+              <span className="block text-xs text-slate-400">{option.text}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
 
       {!pending && (
         <div

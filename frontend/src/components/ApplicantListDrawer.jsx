@@ -138,6 +138,11 @@ export default function ApplicantListDrawer({
                         <span className="text-[10px] px-1.5 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-300 font-medium">
                           {app.department}
                         </span>
+                        {app.isNew && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded font-semibold uppercase tracking-wide bg-amber-500/20 text-amber-300 border border-amber-500/30" title="Added in the latest upload">
+                            New
+                          </span>
+                        )}
                       </div>
                       <div className="text-sm font-semibold text-white truncate mt-0.5">
                         {app.fullName}
