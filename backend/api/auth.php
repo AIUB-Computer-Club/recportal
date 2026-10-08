@@ -33,7 +33,7 @@ if ($action === 'login') {
         fail(429, 'Too many failed attempts. Try again in ' . LOCKOUT_MINUTES . ' minutes.');
     }
 
-    $stmt = $pdo->prepare('SELECT id, username, display_name, role, password_hash FROM users WHERE username = ? AND active = 1');
+    $stmt = $pdo->prepare('SELECT id, username, display_name, role, can_send_email, password_hash FROM users WHERE username = ? AND active = 1');
     $stmt->execute(array($username));
     $user = $stmt->fetch();
 

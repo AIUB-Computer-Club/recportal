@@ -128,7 +128,7 @@ function current_user() {
     if ($user !== false) return $user;
     $user = null;
     if (!empty($_SESSION['user_id'])) {
-        $stmt = db()->prepare('SELECT id, username, display_name, role FROM users WHERE id = ? AND active = 1');
+        $stmt = db()->prepare('SELECT id, username, display_name, role, can_send_email FROM users WHERE id = ? AND active = 1');
         $stmt->execute(array($_SESSION['user_id']));
         $user = $stmt->fetch() ?: null;
         if ($user) $user['id'] = (int) $user['id'];
@@ -142,16 +142,26 @@ function fail_unauthenticated() {
     fail(401, 'Not signed in');
 }
 
-function require_user($role = null) {
+// $roles: null (any signed-in user), one role, or a list of roles.
+function require_user($roles = null) {
     $user = current_user();
     if (!$user) fail_unauthenticated();
-    if ($role !== null && $user['role'] !== $role) fail(403, 'Not allowed');
+    if ($roles !== null && !in_array($user['role'], (array) $roles, true)) fail(403, 'Not allowed');
     if ($_SERVER['REQUEST_METHOD'] !== 'GET') require_csrf();
     return $user;
 }
 
 function is_super_admin($user) {
     return $user && $user['role'] === 'super_admin';
+}
+
+// Super admins always may press Send; PR accounts only when a super admin switched it on.
+function can_send_email($user) {
+    return is_super_admin($user) || ($user && $user['role'] === 'pr' && !empty($user['can_send_email']));
+}
+
+function require_send_permission($user) {
+    if (!can_send_email($user)) fail(403, 'Your account can prepare emails and send tests, but not send to applicants. Ask a super admin to allow it.');
 }
 
 function active_season() {
@@ -193,5 +203,6 @@ function public_user($user) {
         'username' => $user['username'],
         'displayName' => $user['display_name'],
         'role' => $user['role'],
+        'canSendEmail' => can_send_email($user),
     );
 }

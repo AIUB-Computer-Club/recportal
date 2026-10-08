@@ -5,6 +5,8 @@ import ApplicantCard from './components/ApplicantCard';
 import ApplicantListDrawer from './components/ApplicantListDrawer';
 import LoginScreen from './components/LoginScreen';
 import AdminPanel from './components/admin/AdminPanel';
+import EmailsTab from './components/admin/emails/EmailsTab';
+import ApplicantsWorkspace from './components/pr/ApplicantsWorkspace';
 import { api, setCsrfToken, setUnauthorizedHandler } from './api';
 
 const POLL_INTERVAL_MS = 10000;
@@ -43,6 +45,7 @@ export default function App() {
 
   const isSignedIn = session.status === 'in';
   const isSuperAdmin = session.user?.role === 'super_admin';
+  const isPR = session.user?.role === 'pr';
 
   const resetData = () => {
     setSeason(null);
@@ -63,6 +66,8 @@ export default function App() {
   const handleSession = (data) => {
     setCsrfToken(data.csrfToken);
     setSession({ status: 'in', user: data.user, notice: '' });
+    // PR works in the Applicants workspace; boards and super admins start on the viva dashboard.
+    setView(data.user.role === 'pr' ? 'applicants' : 'dashboard');
   };
 
   // Restore an existing session on page load.
@@ -269,15 +274,20 @@ export default function App() {
         applicantCount={applicants.length}
         view={view}
         onOpenList={() => setIsListOpen(true)}
-        onOpenAdmin={() => setView('admin')}
-        onOpenDashboard={() => setView('dashboard')}
+        onNavigate={setView}
         onLogout={handleLogout}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
         {view === 'admin' && isSuperAdmin ? (
           <AdminPanel currentUser={session.user} />
-        ) : (
+        ) : view === 'applicants' && (isPR || isSuperAdmin) ? (
+          <ApplicantsWorkspace />
+        ) : view === 'emails' && isPR ? (
+          <div className="max-w-5xl mx-auto">
+            <EmailsTab />
+          </div>
+        ) : isPR ? null : (
           <>
             {season && (
               <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400 border-b border-slate-800/80 pb-4 print:hidden">

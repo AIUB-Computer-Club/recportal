@@ -6,13 +6,14 @@ $user = require_user('super_admin');
 $pdo = db();
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
-    $rows = $pdo->query('SELECT id, username, display_name, role, active, created_at FROM users ORDER BY role DESC, username')->fetchAll();
+    $rows = $pdo->query("SELECT id, username, display_name, role, can_send_email, active, created_at FROM users ORDER BY FIELD(role, 'super_admin', 'pr', 'board'), username")->fetchAll();
     $users = array_map(function ($row) {
         return array(
             'id' => (int) $row['id'],
             'username' => $row['username'],
             'displayName' => $row['display_name'],
             'role' => $row['role'],
+            'canSendEmail' => $row['role'] === 'super_admin' || (bool) $row['can_send_email'],
             'active' => (bool) $row['active'],
             'createdAt' => $row['created_at'],
         );
@@ -23,6 +24,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
 require_method('POST');
 $body = read_json();
 $action = isset($body['action']) ? $body['action'] : '';
+
+const ROLES = array('super_admin', 'board', 'pr');
 
 function validate_password($password) {
     if (!is_string($password) || strlen($password) < 8) fail(422, 'Password must be at least 8 characters.');
@@ -39,7 +42,7 @@ function target_user($id) {
 if ($action === 'create') {
     $username = trim(isset($body['username']) ? (string) $body['username'] : '');
     $displayName = trim(isset($body['displayName']) ? (string) $body['displayName'] : '');
-    $role = isset($body['role']) && $body['role'] === 'super_admin' ? 'super_admin' : 'board';
+    $role = isset($body['role']) && in_array($body['role'], ROLES, true) ? $body['role'] : 'board';
     if (!preg_match('/^[A-Za-z0-9_.-]{3,64}$/', $username)) fail(422, 'Username must be 3-64 characters: letters, digits, _ . -');
     validate_password(isset($body['password']) ? $body['password'] : null);
 
@@ -75,12 +78,18 @@ if ($action === 'update') {
 
     if (array_key_exists('role', $body)) {
         $role = $body['role'];
-        if ($role !== 'super_admin' && $role !== 'board') fail(422, 'Invalid role.');
+        if (!in_array($role, ROLES, true)) fail(422, 'Invalid role.');
         // You are always an active super admin, so blocking self-demotion also
         // guarantees at least one super admin remains.
         if ((int) $target['id'] === $user['id'] && $role !== 'super_admin') fail(422, 'You cannot remove your own super admin role.');
         $pdo->prepare('UPDATE users SET role = ? WHERE id = ?')->execute(array($role, $target['id']));
         $changes[] = 'role: ' . $role;
+    }
+
+    if (array_key_exists('canSendEmail', $body)) {
+        $allow = !empty($body['canSendEmail']) ? 1 : 0;
+        $pdo->prepare('UPDATE users SET can_send_email = ? WHERE id = ?')->execute(array($allow, $target['id']));
+        $changes[] = 'can send email: ' . ($allow ? 'yes' : 'no');
     }
 
     if (!$changes) fail(422, 'Nothing to update.');

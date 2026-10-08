@@ -9,7 +9,7 @@ import ProgressBar from './ProgressBar';
 
 const FILTERS = ['all', 'sent', 'queued', 'bounced', 'failed', 'cancelled', 'draft'];
 
-export default function CampaignDetail({ campaignId, onClose, onPrepare, onChanged }) {
+export default function CampaignDetail({ campaignId, canSend, onClose, onPrepare, onChanged }) {
   const [data, setData] = useState(null);
   const [filter, setFilter] = useState('all');
   const [busy, setBusy] = useState(false);
@@ -83,17 +83,17 @@ export default function CampaignDetail({ campaignId, onClose, onPrepare, onChang
       <ProgressBar counts={c} />
 
       <div className="flex flex-wrap gap-1.5">
-        {campaign.status === 'sending' && (
+        {canSend && campaign.status === 'sending' && (
           <button disabled={busy} onClick={() => act('pause')} className={`${smallButton} border-amber-500/30 text-amber-300 hover:bg-amber-500/10`}>
             <Pause className="w-3.5 h-3.5" /> Pause
           </button>
         )}
-        {campaign.status === 'paused' && (
+        {canSend && campaign.status === 'paused' && (
           <button disabled={busy} onClick={() => act('resume')} className={`${smallButton} border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10`}>
             <Play className="w-3.5 h-3.5" /> Resume
           </button>
         )}
-        {c.queued > 0 && (
+        {canSend && c.queued > 0 && (
           <button disabled={busy} onClick={() => act('cancel')} className={`${smallButton} border-rose-500/30 text-rose-300 hover:bg-rose-500/10`}>
             <Square className="w-3.5 h-3.5" /> Cancel remaining {c.queued}
           </button>

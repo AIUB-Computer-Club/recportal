@@ -7,7 +7,7 @@ import { NewBadge } from './Badges';
 import { estimateMinutes } from './constants';
 
 // Review prepared drafts. This is the only screen with a Send button, and sending needs a second click.
-export default function Review({ campaignId, prepared, perMinute, onClose, onSent, onPrepared }) {
+export default function Review({ campaignId, prepared, perMinute, canSend, onClose, onSent, onPrepared }) {
   const [campaign, setCampaign] = useState(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -171,6 +171,10 @@ export default function Review({ campaignId, prepared, perMinute, onClose, onSen
 
       {drafts.length === 0 ? (
         <p className="text-sm text-slate-400">Everyone this email applies to has already received it.</p>
+      ) : !canSend ? (
+        <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+          These {drafts.length} drafts are ready. Your account can prepare emails and send tests; ask a super admin to send them (or to allow your account to send).
+        </p>
       ) : confirming ? (
         <div className="rounded-xl border border-blue-500/40 bg-blue-500/10 p-4 space-y-3">
           <p className="text-sm text-white">

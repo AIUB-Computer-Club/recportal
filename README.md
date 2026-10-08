@@ -10,6 +10,7 @@ The viva-board dashboard for AIUB Computer Club recruitment. The super admin upl
 | Role | Can do |
 |---|---|
 | Board | See the **active** season's applicants, set status, write notes |
+| PR | **Applicants** workspace: sort/filter by ID, shortlist, log phone calls; prepare emails and send tests. Sending to applicants only when a super admin ticks "Can send emails" |
 | Super admin | Everything above, plus create/activate seasons, upload or re-upload CSVs, export evaluations, manage accounts |
 
 ## Each recruitment season (every ~4 months)

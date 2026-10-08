@@ -1,12 +1,13 @@
 <?php
-// Emails to applicants (super admin only).
+// Emails to applicants (super admin and PR; pressing Send needs can_send_email()).
 //
 // Nothing is ever sent without an explicit "send" action: "prepare" only creates drafts for review,
 // and "send" requires the number of drafts the admin saw, so a stale screen cannot email anyone extra.
 require __DIR__ . '/_init.php';
 require_once PRIVATE_DIR . '/mail/campaigns.php';
 
-$user = require_user('super_admin');
+// Super admins and PR. Sending (and pause/resume/cancel) also needs can_send_email().
+$user = require_user(array('super_admin', 'pr'));
 $pdo = db();
 
 const MAX_TESTS_PER_10_MINUTES = 10;
@@ -113,6 +114,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             'campaigns' => $campaigns,
             'recentTests' => array_map('message_out', $tests->fetchAll()),
             'perMinute' => defined('MAIL_PER_MINUTE') ? MAIL_PER_MINUTE : 3,
+            'canSend' => can_send_email($user),
         ));
     }
 
@@ -284,6 +286,7 @@ if ($action === 'update_text') {
 }
 
 if ($action === 'send') {
+    require_send_permission($user);
     $campaign = campaign_for_active_season(isset($body['campaignId']) ? $body['campaignId'] : 0);
     $expected = isset($body['count']) ? (int) $body['count'] : -1;
     $drafts = campaign_counts($campaign['id'])['draft'];
@@ -300,6 +303,7 @@ if ($action === 'send') {
 }
 
 if (in_array($action, array('discard_drafts', 'pause', 'resume', 'cancel', 'retry_failed', 'delete'), true)) {
+    if (in_array($action, array('pause', 'resume', 'cancel'), true)) require_send_permission($user);
     $campaign = campaign_for_active_season(isset($body['campaignId']) ? $body['campaignId'] : 0);
     $id = $campaign['id'];
 

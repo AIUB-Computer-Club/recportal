@@ -56,7 +56,9 @@ export default function AccountsTab({ currentUser }) {
   return (
     <section className={card}>
       <h2 className="text-lg font-semibold text-white">Accounts</h2>
-      <p className="text-xs text-slate-400">Create one account per viva board so you can see who evaluated whom.</p>
+      <p className="text-xs text-slate-400">
+        One account per viva board, so you can see who evaluated whom. <strong className="text-slate-300">PR</strong> accounts manage the shortlist, slots and calls; they can send emails to applicants only when "Can send emails" is ticked.
+      </p>
 
       <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-5 gap-2">
         <input required placeholder="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className={input} autoComplete="off" />
@@ -64,6 +66,7 @@ export default function AccountsTab({ currentUser }) {
         <input required type="password" minLength={8} placeholder="Password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className={input} autoComplete="new-password" />
         <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className={input}>
           <option value="board">Board member</option>
+          <option value="pr">PR</option>
           <option value="super_admin">Super admin</option>
         </select>
         <button type="submit" disabled={busy} className={`${primaryButton} justify-center`}>
@@ -138,8 +141,22 @@ export default function AccountsTab({ currentUser }) {
                     className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs disabled:opacity-60"
                   >
                     <option value="board">Board</option>
+                    <option value="pr">PR</option>
                     <option value="super_admin">Super admin</option>
                   </select>
+                  {u.role === 'pr' && (
+                    <label className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400" title="When off, this PR account can prepare emails and send tests, but not send to applicants.">
+                      <input
+                        type="checkbox"
+                        checked={u.canSendEmail}
+                        disabled={busy}
+                        onChange={(e) =>
+                          run({ action: 'update', id: u.id, canSendEmail: e.target.checked }, `"${u.username}" ${e.target.checked ? 'can now send' : 'can no longer send'} emails to applicants.`)
+                        }
+                      />
+                      Can send emails
+                    </label>
+                  )}
                   {!u.active && <span className="ml-2 text-slate-500">disabled</span>}
                 </td>
                 <td className="py-2.5">

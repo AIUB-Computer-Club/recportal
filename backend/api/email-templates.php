@@ -1,8 +1,8 @@
 <?php
-// Reusable email texts with {{placeholders}} (super admin only).
+// Reusable email texts with {{placeholders}} (super admin and PR).
 require __DIR__ . '/_init.php';
 
-$user = require_user('super_admin');
+$user = require_user(array('super_admin', 'pr'));
 $pdo = db();
 
 function template_out($row) {

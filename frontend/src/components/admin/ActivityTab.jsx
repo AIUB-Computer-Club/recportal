@@ -34,7 +34,10 @@ const ACTION_LABELS = {
   email_retry_failed: 'Failed emails retried',
   email_discard_drafts: 'Email drafts discarded',
   email_delete: 'Email deleted',
-  email_export: 'Email tracking exported'
+  email_export: 'Email tracking exported',
+  shortlist_add: 'Shortlisted',
+  shortlist_remove: 'Removed from shortlist',
+  call: 'Phone call logged'
 };
 
 const actionLabel = (action) => ACTION_LABELS[action] || action.replace(/_/g, ' ');

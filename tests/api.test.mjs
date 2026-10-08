@@ -417,6 +417,83 @@ check('tracking CSV export', r.status === 200 && r.text.includes('"Student ID",N
 r = await board.req(`/api/export.php?type=emails&campaign=${campaignId}`);
 check('board cannot export email tracking', r.status === 403);
 
+// --- PR role: accounts and permissions ---
+r = await admin.req('/api/users.php', { method: 'POST', body: { action: 'create', username: 'pr1', displayName: 'PR One', password: 'prpass123', role: 'pr' } });
+check('create PR account', r.status === 200, r.text);
+const pr = new Client();
+r = await pr.login('pr1', 'prpass123');
+check('PR login, cannot send by default', r.status === 200 && r.json.user.role === 'pr' && r.json.user.canSendEmail === false, r.text);
+r = await pr.req('/api/evaluations.php', { method: 'POST', body: { studentId: a0, status: 'rejected' } });
+check('PR cannot change evaluations', r.status === 403);
+r = await pr.req('/api/evaluations.php');
+check('PR can read evaluations', r.status === 200 && r.json.evaluations[a0].status === 'selected');
+for (const [name, call] of [
+  ['PR cannot upload', () => pr.req('/api/applicants.php', { method: 'POST', body: { seasonId, applicants } })],
+  ['PR cannot manage seasons', () => pr.req('/api/seasons.php')],
+  ['PR cannot manage accounts', () => pr.req('/api/users.php')],
+  ['PR cannot export evaluations', () => pr.req(`/api/export.php?season=${seasonId}`)],
+  ['PR cannot read activity log', () => pr.req('/api/audit.php')]
+]) {
+  r = await call();
+  check(name, r.status === 403, r.status);
+}
+r = await board.req('/api/pr.php');
+check('board cannot open PR workspace', r.status === 403);
+
+// --- PR workspace: applicants, shortlist, calls ---
+r = await pr.req('/api/pr.php');
+const prList = r.json.applicants;
+check('PR sees all applicants with contact details', r.status === 200 && prList.length === uploadedCount + 2 && prList.every((a) => 'phone' in a && 'shortlisted' in a), r.text.slice(0, 200));
+check('PR list sorted by student ID', prList.map((a) => a.studentId).join() === [...prList.map((a) => a.studentId)].sort().join());
+check('PR list shows email status', prList.find((a) => a.studentId === a0).emails[campaignId] === 'sent');
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'shortlist', studentIds: [a0, a1], shortlisted: true } });
+check('PR shortlists in bulk', r.status === 200 && r.json.count === 2);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'shortlist', studentIds: ['99-99999-9'], shortlisted: true } });
+check('shortlist rejects unknown IDs', r.status === 404);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'shortlist', studentIds: [a0], shortlisted: true }, csrf: false });
+check('PR actions need CSRF', r.status === 403);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'log_call', studentId: a0, outcome: 'no_answer' } });
+check('log a call', r.status === 200);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'log_call', studentId: a0, outcome: 'confirmed', note: 'Will come at 10:20' } });
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'log_call', studentId: a0, outcome: 'maybe' } });
+check('unknown call outcome rejected', r.status === 422);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'log_call', studentIds: [a1, '24-59999-9'], outcome: 'switched_off' } });
+check('log call outcome in bulk', r.status === 200 && r.json.count === 2);
+r = await pr.req('/api/pr.php');
+const prA0 = r.json.applicants.find((a) => a.studentId === a0);
+check('latest call and count shown', prA0.shortlisted && prA0.callCount === 2 && prA0.lastCall.outcome === 'confirmed' && prA0.lastCall.by === 'PR One', JSON.stringify(prA0));
+r = await pr.req(`/api/pr.php?view=calls&studentId=${a0}`);
+check('call history newest first', r.json.calls.length === 2 && r.json.calls[0].note === 'Will come at 10:20');
+r = await admin.req('/api/audit.php?action=call');
+check('calls appear in activity log', r.json.entries.length === 3 && r.json.entries.some((e) => e.userName === 'PR One'));
+
+// --- PR and email: prepare and test freely, Send only when allowed ---
+r = await pr.req('/api/email-templates.php');
+check('PR can use templates', r.status === 200 && r.json.templates.length >= 1);
+r = await pr.req('/api/email-campaigns.php');
+check('PR sees emails, without send permission', r.status === 200 && r.json.canSend === false);
+r = await pr.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'prepare', name: 'PR reminder', templateId, statuses: ['selected'] } });
+check('PR can prepare drafts', r.status === 200 && r.json.drafts.length > 0, r.text.slice(0, 200));
+const prCampaign = r.json.campaignId;
+const prDrafts = r.json.drafts.length;
+r = await pr.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'test', subject: 'Hi {{First Name}}', body: slotBody, to: 'pr@example.com' } });
+check('PR can send a test to themselves', r.status === 200, r.text);
+r = await pr.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'send', campaignId: prCampaign, count: prDrafts } });
+check('PR cannot Send without permission', r.status === 403);
+const prUser = (await admin.req('/api/users.php')).json.users.find((u) => u.username === 'pr1');
+r = await admin.req('/api/users.php', { method: 'POST', body: { action: 'update', id: prUser.id, canSendEmail: true } });
+check('super admin allows PR to send', r.status === 200);
+r = await pr.req('/api/email-campaigns.php');
+check('permission takes effect without signing in again', r.json.canSend === true);
+r = await pr.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'send', campaignId: prCampaign, count: prDrafts } });
+check('PR with permission can Send', r.status === 200 && r.json.queued === prDrafts, r.text);
+await pr.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'cancel', campaignId: prCampaign } });
+r = await admin.req('/api/users.php', { method: 'POST', body: { action: 'update', id: prUser.id, canSendEmail: false } });
+r = await pr.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'pause', campaignId: prCampaign } });
+check('permission removed again', r.status === 403);
+r = await pr.req(`/api/export.php?type=emails&campaign=${campaignId}`);
+check('PR can download email tracking', r.status === 200);
+
 // --- rate limiting is per username ---
 const attacker = new Client();
 for (let i = 0; i < 5; i++) await attacker.login('board1', 'wrong');

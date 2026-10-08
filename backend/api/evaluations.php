@@ -2,7 +2,8 @@
 require __DIR__ . '/_init.php';
 
 $pdo = db();
-$user = require_user();
+// Everyone signed in may read evaluations; only boards and super admins change them (PR is read-only).
+$user = require_user($_SERVER['REQUEST_METHOD'] === 'GET' ? null : array('super_admin', 'board'));
 
 function load_evaluation($seasonId, $studentId) {
     $stmt = db()->prepare(

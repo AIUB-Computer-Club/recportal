@@ -1,9 +1,10 @@
 <?php
-// Download a season's applicants + evaluations as CSV (super admin only).
+// CSV downloads: season applicants + evaluations (super admin), or email tracking (super admin, PR).
 require __DIR__ . '/_init.php';
 
 require_method('GET');
-$user = require_user('super_admin');
+// PR may download email tracking; the evaluations export stays super-admin only (checked below).
+$user = require_user(array('super_admin', 'pr'));
 
 // Prevent spreadsheet formula injection from applicant-supplied text
 // (phone numbers like +880... and negative numbers are left alone).
@@ -48,6 +49,7 @@ if (isset($_GET['type']) && $_GET['type'] === 'emails') {
     fclose($out);
     exit;
 }
+if (!is_super_admin($user)) fail(403, 'Not allowed');
 $season = isset($_GET['season']) && $_GET['season'] !== '' ? find_season($_GET['season']) : active_season();
 if (!$season) fail(404, 'No season selected.');
 

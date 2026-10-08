@@ -99,6 +99,7 @@ export default function EmailsTab() {
               campaignId={view.campaignId}
               prepared={view.prepared}
               perMinute={list?.perMinute || 3}
+              canSend={!!list?.canSend}
               onClose={() => {
                 setView(null);
                 load();
@@ -111,7 +112,7 @@ export default function EmailsTab() {
             />
           )}
           {view?.type === 'detail' && (
-            <CampaignDetail campaignId={view.campaignId} onClose={() => setView(null)} onPrepare={prepare} onChanged={load} />
+            <CampaignDetail campaignId={view.campaignId} canSend={!!list?.canSend} onClose={() => setView(null)} onPrepare={prepare} onChanged={load} />
           )}
 
           {!view && (

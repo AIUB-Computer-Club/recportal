@@ -77,6 +77,10 @@ export const api = {
   emailAction: (body) => request('email-campaigns.php', { method: 'POST', body }),
   emailExportUrl: (campaignId) => `/api/export.php?type=emails&campaign=${campaignId}`,
 
+  prApplicants: () => request('pr.php'),
+  prCalls: (studentId) => request(`pr.php?view=calls&studentId=${encodeURIComponent(studentId)}`),
+  prAction: (body) => request('pr.php', { method: 'POST', body }),
+
   users: () => request('users.php'),
   userAction: (body) => request('users.php', { method: 'POST', body })
 };
