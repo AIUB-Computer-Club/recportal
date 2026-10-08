@@ -8,8 +8,7 @@ export default defineConfig({
   server: {
     host: true,
     port: 5173,
-    // The PHP API runs separately (e.g. `php -S localhost:8000 -t ../backend` style setup
-    // or a deployed server). See docs/DEPLOYMENT.md.
+    // The PHP API is served separately; see "Local development" in docs/DEPLOYMENT.md.
     proxy: {
       '/api': 'http://localhost:8000'
     }

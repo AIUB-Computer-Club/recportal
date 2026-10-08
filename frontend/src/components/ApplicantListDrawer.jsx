@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Search, Filter, User, ArrowUpRight, CheckCircle2, CircleDashed } from 'lucide-react';
+import { X, Search, User } from 'lucide-react';
 
 export default function ApplicantListDrawer({
   isOpen,

@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Search, X, User, ArrowRight, CornerDownLeft } from 'lucide-react';
-import { formatStudentId } from '../utils/csvParser';
 
 export default function SearchCorner({
   applicants,

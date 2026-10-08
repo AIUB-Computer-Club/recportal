@@ -1,0 +1,68 @@
+// Thin wrapper around fetch for the PHP API: sends the session cookie and CSRF token,
+// turns non-2xx responses into thrown errors, and reports expired sessions.
+
+let csrfToken = '';
+let onUnauthorized = () => {};
+
+export function setCsrfToken(token) {
+  csrfToken = token || '';
+}
+
+export function setUnauthorizedHandler(handler) {
+  onUnauthorized = handler;
+}
+
+export class ApiError extends Error {
+  constructor(message, status, data) {
+    super(message);
+    this.status = status;
+    this.data = data;
+  }
+}
+
+async function request(path, { method = 'GET', body, signal } = {}) {
+  const res = await fetch(`/api/${path}`, {
+    method,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    signal,
+    headers: {
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(method !== 'GET' ? { 'X-CSRF-Token': csrfToken } : {})
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  });
+
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    // Non-JSON response (e.g. server misconfiguration).
+  }
+
+  if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('auth.php')) onUnauthorized();
+    throw new ApiError(data?.error || `Request failed (${res.status})`, res.status, data);
+  }
+  return data;
+}
+
+export const api = {
+  me: () => request('auth.php?action=me'),
+  login: (username, password) => request('auth.php?action=login', { method: 'POST', body: { username, password } }),
+  logout: () => request('auth.php?action=logout', { method: 'POST', body: {} }),
+
+  applicants: (seasonId) => request(`applicants.php${seasonId ? `?season=${seasonId}` : ''}`),
+  uploadApplicants: (payload) => request('applicants.php', { method: 'POST', body: payload }),
+
+  evaluations: (signal) => request('evaluations.php', { signal }),
+  saveEvaluation: (studentId, changes) =>
+    request('evaluations.php', { method: 'POST', body: { studentId, ...changes } }),
+
+  seasons: () => request('seasons.php'),
+  seasonAction: (body) => request('seasons.php', { method: 'POST', body }),
+  exportUrl: (seasonId) => `/api/export.php?season=${seasonId}`,
+
+  users: () => request('users.php'),
+  userAction: (body) => request('users.php', { method: 'POST', body })
+};

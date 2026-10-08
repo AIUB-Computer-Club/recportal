@@ -1,0 +1,5 @@
+# Only the endpoint scripts are meant to be called directly.
+<Files "_init.php">
+  Require all denied
+</Files>
+Options -Indexes

@@ -1,0 +1,74 @@
+<?php
+// Manage dashboard accounts (super admin only).
+require __DIR__ . '/_init.php';
+
+$user = require_user('super_admin');
+$pdo = db();
+
+if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    $rows = $pdo->query('SELECT id, username, display_name, role, active, created_at FROM users ORDER BY role DESC, username')->fetchAll();
+    $users = array_map(function ($row) {
+        return array(
+            'id' => (int) $row['id'],
+            'username' => $row['username'],
+            'displayName' => $row['display_name'],
+            'role' => $row['role'],
+            'active' => (bool) $row['active'],
+            'createdAt' => $row['created_at'],
+        );
+    }, $rows);
+    json_out(array('users' => $users));
+}
+
+require_method('POST');
+$body = read_json();
+$action = isset($body['action']) ? $body['action'] : '';
+
+function validate_password($password) {
+    if (!is_string($password) || strlen($password) < 8) fail(422, 'Password must be at least 8 characters.');
+}
+
+function target_user($id) {
+    $stmt = db()->prepare('SELECT id, username, role FROM users WHERE id = ?');
+    $stmt->execute(array((int) $id));
+    $row = $stmt->fetch();
+    if (!$row) fail(404, 'User not found');
+    return $row;
+}
+
+if ($action === 'create') {
+    $username = trim(isset($body['username']) ? (string) $body['username'] : '');
+    $displayName = trim(isset($body['displayName']) ? (string) $body['displayName'] : '');
+    $role = isset($body['role']) && $body['role'] === 'super_admin' ? 'super_admin' : 'board';
+    if (!preg_match('/^[A-Za-z0-9_.-]{3,64}$/', $username)) fail(422, 'Username must be 3-64 characters: letters, digits, _ . -');
+    validate_password(isset($body['password']) ? $body['password'] : null);
+
+    $exists = $pdo->prepare('SELECT COUNT(*) FROM users WHERE username = ?');
+    $exists->execute(array($username));
+    if ((int) $exists->fetchColumn() > 0) fail(409, 'Username already taken.');
+
+    $pdo->prepare('INSERT INTO users (username, display_name, password_hash, role) VALUES (?, ?, ?, ?)')
+        ->execute(array($username, $displayName !== '' ? mb_substr($displayName, 0, 100) : $username, password_hash($body['password'], PASSWORD_DEFAULT), $role));
+    audit($user['id'], null, null, 'user_create', null, $username . ' (' . $role . ')');
+    json_out(array('success' => true));
+}
+
+if ($action === 'reset_password') {
+    $target = target_user(isset($body['id']) ? $body['id'] : 0);
+    validate_password(isset($body['password']) ? $body['password'] : null);
+    $pdo->prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+        ->execute(array(password_hash($body['password'], PASSWORD_DEFAULT), $target['id']));
+    audit($user['id'], null, null, 'user_reset_password', null, $target['username']);
+    json_out(array('success' => true));
+}
+
+if ($action === 'set_active') {
+    $target = target_user(isset($body['id']) ? $body['id'] : 0);
+    if ((int) $target['id'] === $user['id']) fail(422, 'You cannot deactivate your own account.');
+    $active = !empty($body['active']) ? 1 : 0;
+    $pdo->prepare('UPDATE users SET active = ? WHERE id = ?')->execute(array($active, $target['id']));
+    audit($user['id'], null, null, $active ? 'user_activate' : 'user_deactivate', null, $target['username']);
+    json_out(array('success' => true));
+}
+
+fail(400, 'Unknown action');

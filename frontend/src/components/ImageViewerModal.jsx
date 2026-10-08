@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, ExternalLink, Download } from 'lucide-react';
+import { X, ExternalLink } from 'lucide-react';
 
 export default function ImageViewerModal({ isOpen, onClose, imageUrl, rawUrl, applicantName, applicantId }) {
   if (!isOpen || !imageUrl) return null;

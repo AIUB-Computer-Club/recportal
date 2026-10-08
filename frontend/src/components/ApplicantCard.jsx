@@ -8,19 +8,16 @@ import {
   GraduationCap,
   Award,
   BookOpen,
-  Share2,
   ExternalLink,
   Copy,
   Check,
   ZoomIn,
   Sparkles,
   Clock,
-  HeartHandshake,
   MessageSquare,
   ChevronLeft,
   ChevronRight,
   Printer,
-  FileCheck2,
   BookmarkCheck,
   Eye,
   EyeOff,
@@ -28,6 +25,17 @@ import {
 } from 'lucide-react';
 import ImageViewerModal from './ImageViewerModal';
 import SearchCorner from './SearchCorner';
+import NotesEditor from './NotesEditor';
+
+// Server timestamps are "YYYY-MM-DD HH:MM:SS"; show just the time for today, else date + time.
+function formatTime(value) {
+  const date = new Date(String(value).replace(' ', 'T'));
+  if (isNaN(date)) return value;
+  const sameDay = date.toDateString() === new Date().toDateString();
+  return sameDay
+    ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
 
 export default function ApplicantCard({
   applicant,
@@ -40,7 +48,8 @@ export default function ApplicantCard({
   status,
   onStatusChange,
   note,
-  onNoteChange,
+  onNoteSave,
+  evaluationMeta,
   applicants,
   selectedApplicant,
   onSelectApplicant,
@@ -146,6 +155,12 @@ export default function ApplicantCard({
                 </option>
               ))}
             </select>
+            {evaluationMeta?.updatedBy && (
+              <span className="text-[11px] text-slate-400 whitespace-nowrap" title={evaluationMeta.updatedAt || ''}>
+                by {evaluationMeta.updatedBy}
+                {evaluationMeta.updatedAt && ` · ${formatTime(evaluationMeta.updatedAt)}`}
+              </span>
+            )}
           </div>
 
           <button
@@ -523,19 +538,12 @@ export default function ApplicantCard({
       </div>
 
       {/* Recruiter Notes Section */}
-      <div className="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-6 backdrop-blur-sm space-y-3 print:hidden">
-        <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-          <FileCheck2 className="w-4 h-4 text-emerald-400" />
-          Recruiter / Interviewer Notes for {applicant.id}
-        </label>
-        <textarea
-          value={note || ''}
-          onChange={(e) => onNoteChange?.(e.target.value)}
-          placeholder="Add interview assessment, questions asked, ratings, or remarks here (auto-saved locally)..."
-          rows={3}
-          className="w-full bg-slate-900/90 border border-slate-700 rounded-xl p-3 text-sm text-slate-200 placeholder:text-slate-500 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-        />
-      </div>
+      <NotesEditor
+        key={applicant.id}
+        studentId={applicant.id}
+        note={note}
+        onSave={(value) => onNoteSave(applicant.id, value)}
+      />
 
       {/* Lightbox Modal */}
       <ImageViewerModal

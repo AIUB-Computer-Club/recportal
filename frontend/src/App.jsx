@@ -1,176 +1,133 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Loader2, CalendarOff, Inbox, Settings } from 'lucide-react';
 import Navbar from './components/Navbar';
 import ApplicantCard from './components/ApplicantCard';
-import UploadModal from './components/UploadModal';
 import ApplicantListDrawer from './components/ApplicantListDrawer';
-import { parseApplicantsCsv } from './utils/csvParser';
-import { SAMPLE_APPLICANTS } from './utils/sampleData';
-import { Upload, Sparkles, Search, Database, RefreshCw, FileSpreadsheet } from 'lucide-react';
 import LoginScreen from './components/LoginScreen';
-import { AUTH_PASSWORD, AUTH_USERNAME } from './config';
+import AdminPanel from './components/AdminPanel';
+import { api, setCsrfToken, setUnauthorizedHandler } from './api';
 
-const STORAGE_KEY_APPLICANTS = 'aiub_recruitment_applicants';
-const STORAGE_KEY_FILENAME = 'aiub_recruitment_filename';
-const STORAGE_KEY_STATUSES = 'aiub_recruitment_statuses';
-const STORAGE_KEY_NOTES = 'aiub_recruitment_notes';
-const EVALUATIONS_API_URL = '/api/evaluations.php';
+const POLL_INTERVAL_MS = 10000;
+
+function EmptyState({ icon: Icon, title, children }) {
+  return (
+    <div className="max-w-2xl mx-auto my-12 bg-slate-900 border border-slate-800 rounded-3xl p-8 sm:p-12 text-center space-y-4 shadow-2xl">
+      <div className="w-16 h-16 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center mx-auto">
+        <Icon className="w-8 h-8" />
+      </div>
+      <h2 className="text-xl font-bold text-white">{title}</h2>
+      <div className="text-sm text-slate-400 max-w-md mx-auto leading-relaxed space-y-4">{children}</div>
+    </div>
+  );
+}
 
 export default function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(() => sessionStorage.getItem('recruitment_authenticated') === 'true');
+  const [session, setSession] = useState({ status: 'loading', user: null });
+  const [view, setView] = useState('dashboard');
+
+  const [season, setSeason] = useState(null);
   const [applicants, setApplicants] = useState([]);
+  const [isLoadingApplicants, setIsLoadingApplicants] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [selectedApplicant, setSelectedApplicant] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const [fileName, setFileName] = useState('');
 
-  const [applicantStatuses, setApplicantStatuses] = useState({});
-  const [applicantNotes, setApplicantNotes] = useState({});
-
-  const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const [evaluations, setEvaluations] = useState({});
+  const [sync, setSync] = useState({ lastSyncedAt: null, error: '' });
   const [isListOpen, setIsListOpen] = useState(false);
-  const [isInitialized, setIsInitialized] = useState(false);
 
-  const handleLogin = (username, password) => {
-    const valid = username === AUTH_USERNAME && password === AUTH_PASSWORD;
-    if (valid) {
-      sessionStorage.setItem('recruitment_authenticated', 'true');
-      setIsAuthenticated(true);
-    }
-    return valid;
+  // Guards against a slow poll overwriting a save that happened after it started.
+  const writeSeqRef = useRef(0);
+  const pollSeqRef = useRef(0);
+  const seasonIdRef = useRef(null);
+
+  const isSignedIn = session.status === 'in';
+  const isSuperAdmin = session.user?.role === 'super_admin';
+
+  const resetData = () => {
+    setSeason(null);
+    seasonIdRef.current = null;
+    setApplicants([]);
+    setSelectedApplicant(null);
+    setSearchTerm('');
+    setEvaluations({});
   };
 
-  // Fetch shared evaluations from server API (persists across different PCs)
-  const fetchSharedEvaluations = async () => {
+  const handleSignedOut = useCallback(() => {
+    setCsrfToken('');
+    setSession({ status: 'out', user: null });
+    setView('dashboard');
+    resetData();
+  }, []);
+
+  const handleSession = (data) => {
+    setCsrfToken(data.csrfToken);
+    setSession({ status: 'in', user: data.user });
+  };
+
+  // Restore an existing session on page load.
+  useEffect(() => {
+    setUnauthorizedHandler(handleSignedOut);
+    api.me().then(handleSession).catch(() => setSession({ status: 'out', user: null }));
+  }, [handleSignedOut]);
+
+  const loadApplicants = useCallback(async () => {
+    setIsLoadingApplicants(true);
+    setLoadError('');
     try {
-      const res = await fetch(`${EVALUATIONS_API_URL}?t=${Date.now()}`, { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.statuses) {
-          setApplicantStatuses(data.statuses);
-          localStorage.setItem(STORAGE_KEY_STATUSES, JSON.stringify(data.statuses));
-        }
-        if (data.notes) {
-          setApplicantNotes(data.notes);
-          localStorage.setItem(STORAGE_KEY_NOTES, JSON.stringify(data.notes));
-        }
-      }
+      const data = await api.applicants();
+      const list = data.applicants || [];
+      setSeason(data.season);
+      seasonIdRef.current = data.season?.id ?? null;
+      setApplicants(list);
+      setSelectedApplicant((current) => list.find((a) => a.id === current?.id) || list[0] || null);
+      setSearchTerm((current) => (list.some((a) => a.id === current) ? current : list[0]?.id || ''));
     } catch (err) {
-      console.warn('Could not fetch shared server evaluations, using local cache', err);
+      setLoadError(err.message);
+    } finally {
+      setIsLoadingApplicants(false);
     }
-  };
+  }, []);
 
-  // Helper to load Updated.csv
-  const loadUpdatedCsvFile = async (force = false) => {
+  const refreshEvaluations = useCallback(async () => {
+    const pollSeq = ++pollSeqRef.current;
+    const writeSeqAtStart = writeSeqRef.current;
     try {
-      // Add a cache-busting query when reloading so a newly uploaded CSV is
-      // fetched instead of a browser/CDN-cached copy.
-      const csvUrl = force ? `/Updated.csv?reload=${Date.now()}` : '/Updated.csv';
-      const res = await fetch(csvUrl, force ? { cache: 'no-store' } : undefined);
-      if (res.ok) {
-        const csvText = await res.text();
-        const parsed = await parseApplicantsCsv(csvText);
-        if (parsed.length > 0) {
-          setApplicants(parsed);
-          setSelectedApplicant(parsed[0]);
-          setFileName(`Updated.csv (${parsed.length} applicants)`);
-          setSearchTerm(parsed[0].id);
-          localStorage.setItem(STORAGE_KEY_APPLICANTS, JSON.stringify(parsed));
-          localStorage.setItem(STORAGE_KEY_FILENAME, `Updated.csv (${parsed.length} applicants)`);
-          return true;
-        }
+      const data = await api.evaluations();
+      if (pollSeq !== pollSeqRef.current || writeSeqAtStart !== writeSeqRef.current) return;
+      if ((data.season?.id ?? null) !== seasonIdRef.current) {
+        // The super admin switched the active season; reload everything.
+        loadApplicants();
       }
+      setEvaluations(data.evaluations || {});
+      setSync({ lastSyncedAt: new Date(), error: '' });
     } catch (err) {
-      console.warn('Could not auto-fetch Updated.csv', err);
+      if (pollSeq === pollSeqRef.current) setSync((s) => ({ ...s, error: err.message }));
     }
-    return false;
-  };
+  }, [loadApplicants]);
 
-  // Initial load on mount
+  // Load data whenever the dashboard is shown.
   useEffect(() => {
-    const initData = async () => {
-      try {
-        const savedApplicants = localStorage.getItem(STORAGE_KEY_APPLICANTS);
-        const savedFileName = localStorage.getItem(STORAGE_KEY_FILENAME);
-        const savedStatuses = localStorage.getItem(STORAGE_KEY_STATUSES);
-        const savedNotes = localStorage.getItem(STORAGE_KEY_NOTES);
+    if (!isSignedIn || view !== 'dashboard') return;
+    loadApplicants().then(refreshEvaluations);
+  }, [isSignedIn, view, loadApplicants, refreshEvaluations]);
 
-        if (savedStatuses) {
-          try { setApplicantStatuses(JSON.parse(savedStatuses)); } catch (_) {}
-        }
-        if (savedNotes) {
-          try { setApplicantNotes(JSON.parse(savedNotes)); } catch (_) {}
-        }
-
-        // Fetch shared statuses from server (persisted on disk in evaluations.json)
-        await fetchSharedEvaluations();
-
-        const isSampleOrEmpty = !savedApplicants || !savedFileName || savedFileName.includes('Sample');
-
-        if (isSampleOrEmpty) {
-          const loaded = await loadUpdatedCsvFile(true);
-          if (!loaded) {
-            setApplicants(SAMPLE_APPLICANTS);
-            setSelectedApplicant(SAMPLE_APPLICANTS[0]);
-            setFileName('Sample AIUB Dataset (5 applicants)');
-          }
-        } else {
-          const parsed = JSON.parse(savedApplicants);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setApplicants(parsed);
-            setSelectedApplicant(parsed[0]);
-            if (savedFileName) setFileName(savedFileName);
-            setSearchTerm(parsed[0].id);
-          } else {
-            await loadUpdatedCsvFile(true);
-          }
-        }
-      } catch (e) {
-        console.error('Error during init', e);
-        await loadUpdatedCsvFile(true);
-      } finally {
-        setIsInitialized(true);
-      }
+  // Poll for other boards' changes while this tab is visible.
+  useEffect(() => {
+    if (!isSignedIn || view !== 'dashboard') return;
+    const tick = () => {
+      if (document.visibilityState === 'visible') refreshEvaluations();
     };
-
-    initData();
-  }, []);
-
-  // Poll server evaluations every 3 seconds so updates from other PCs sync automatically
-  useEffect(() => {
-    const interval = setInterval(() => {
-      fetchSharedEvaluations();
-    }, 3000);
-    return () => clearInterval(interval);
-  }, []);
-
-  // Keep multiple open tabs in sync when one tab changes an evaluation.
-  useEffect(() => {
-    const handleStorageChange = (event) => {
-      if (event.key === STORAGE_KEY_STATUSES) {
-        try {
-          setApplicantStatuses(event.newValue ? JSON.parse(event.newValue) : {});
-        } catch (_) {
-          // Ignore malformed local storage data.
-        }
-      }
-
-      if (event.key === STORAGE_KEY_NOTES) {
-        try {
-          setApplicantNotes(event.newValue ? JSON.parse(event.newValue) : {});
-        } catch (_) {
-          // Ignore malformed local storage data.
-        }
-      }
+    const interval = setInterval(tick, POLL_INTERVAL_MS);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', tick);
     };
+  }, [isSignedIn, view, refreshEvaluations]);
 
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, []);
-
-  // Start loading applicant photos as soon as the CSV is available. This
-  // prevents the first profile from waiting until the user clicks Next.
+  // Start loading applicant photos as soon as the list is available.
   useEffect(() => {
-    if (!applicants.length) return;
-
     applicants.forEach(({ imageUrl }) => {
       if (!imageUrl || imageUrl.startsWith('data:image/')) return;
       const image = new Image();
@@ -179,265 +136,201 @@ export default function App() {
     });
   }, [applicants]);
 
-  // Upload new CSV
-  const handleApplicantsLoaded = (newApplicants, name) => {
-    setApplicants(newApplicants);
-    setFileName(name || 'Uploaded CSV');
-    if (newApplicants.length > 0) {
-      setSelectedApplicant(newApplicants[0]);
-      setSearchTerm(newApplicants[0].id);
-    }
-    localStorage.setItem(STORAGE_KEY_APPLICANTS, JSON.stringify(newApplicants));
-    if (name) localStorage.setItem(STORAGE_KEY_FILENAME, name);
-  };
-
-  const handleLoadSampleData = () => {
-    setApplicants(SAMPLE_APPLICANTS);
-    setSelectedApplicant(SAMPLE_APPLICANTS[0]);
-    setFileName('Sample AIUB Dataset (5 applicants)');
-    setSearchTerm('');
-    localStorage.setItem(STORAGE_KEY_APPLICANTS, JSON.stringify(SAMPLE_APPLICANTS));
-    localStorage.setItem(STORAGE_KEY_FILENAME, 'Sample AIUB Dataset (5 applicants)');
-  };
-
-  const handleClearData = async () => {
-    if (window.confirm('Are you sure you want to clear loaded applicants and evaluations?')) {
-      setApplicants([]);
-      setSelectedApplicant(null);
-      setFileName('');
-      setSearchTerm('');
-      setApplicantStatuses({});
-      setApplicantNotes({});
-      localStorage.removeItem(STORAGE_KEY_APPLICANTS);
-      localStorage.removeItem(STORAGE_KEY_FILENAME);
-      localStorage.removeItem(STORAGE_KEY_STATUSES);
-      localStorage.removeItem(STORAGE_KEY_NOTES);
-
-      try {
-        await fetch(EVALUATIONS_API_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ clearAll: true })
-        });
-      } catch (_) {}
+  const handleLogin = async (username, password) => {
+    try {
+      handleSession(await api.login(username, password));
+      return null;
+    } catch (err) {
+      return err.message;
     }
   };
 
-  // Status and Notes changes per applicant (Saved to Server API & Shared Across All PCs!)
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // Session may already be gone; sign out locally regardless.
+    }
+    handleSignedOut();
+  };
+
+  const applyServerEvaluation = (studentId, evaluation) => {
+    setEvaluations((current) => ({ ...current, [studentId]: evaluation }));
+    setSync({ lastSyncedAt: new Date(), error: '' });
+  };
+
   const handleStatusChange = async (newStatus) => {
     if (!selectedApplicant) return;
-    const applicantId = selectedApplicant.id;
-
-    // Optimistic local state update
-    const updated = { ...applicantStatuses, [applicantId]: newStatus };
-    setApplicantStatuses(updated);
-    localStorage.setItem(STORAGE_KEY_STATUSES, JSON.stringify(updated));
-
-    // Send to server to persist across all PCs
+    const studentId = selectedApplicant.id;
+    const previous = evaluations[studentId];
+    writeSeqRef.current++;
+    setEvaluations((current) => ({ ...current, [studentId]: { ...current[studentId], status: newStatus } }));
     try {
-      await fetch(EVALUATIONS_API_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          applicantId,
-          status: newStatus
-        })
-      });
+      const res = await api.saveEvaluation(studentId, { status: newStatus });
+      applyServerEvaluation(studentId, res.evaluation);
     } catch (err) {
-      console.warn('Failed to sync status to server:', err);
+      setEvaluations((current) => ({ ...current, [studentId]: previous }));
+      setSync((s) => ({ ...s, error: `Status not saved: ${err.message}` }));
     }
   };
 
-  const handleNoteChange = async (newNote) => {
-    if (!selectedApplicant) return;
-    const applicantId = selectedApplicant.id;
-
-    // Optimistic local state update
-    const updated = { ...applicantNotes, [applicantId]: newNote };
-    setApplicantNotes(updated);
-    localStorage.setItem(STORAGE_KEY_NOTES, JSON.stringify(updated));
-
-    // Send to server to persist across all PCs
+  const handleNoteSave = async (studentId, note) => {
+    writeSeqRef.current++;
     try {
-      await fetch(EVALUATIONS_API_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          applicantId,
-          note: newNote
-        })
-      });
+      const res = await api.saveEvaluation(studentId, { note });
+      applyServerEvaluation(studentId, res.evaluation);
     } catch (err) {
-      console.warn('Failed to sync note to server:', err);
+      setSync((s) => ({ ...s, error: `Note not saved: ${err.message}` }));
+      throw err;
     }
   };
 
-  // Select applicant
   const handleSelectApplicant = (app) => {
     setSelectedApplicant(app);
-    if (app) {
-      setSearchTerm(app.id);
-    }
+    if (app) setSearchTerm(app.id);
   };
 
-  // Prev / Next applicant navigation
-  const currentIndex = selectedApplicant
-    ? applicants.findIndex((a) => a.id === selectedApplicant.id)
-    : -1;
+  const currentIndex = selectedApplicant ? applicants.findIndex((a) => a.id === selectedApplicant.id) : -1;
+  const handlePrevious = () => currentIndex > 0 && handleSelectApplicant(applicants[currentIndex - 1]);
+  const handleNext = () =>
+    currentIndex >= 0 && currentIndex < applicants.length - 1 && handleSelectApplicant(applicants[currentIndex + 1]);
 
-  const handlePrevious = () => {
-    if (currentIndex > 0) {
-      handleSelectApplicant(applicants[currentIndex - 1]);
+  if (session.status === 'loading') {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center">
+        <Loader2 className="w-8 h-8 animate-spin text-blue-400" />
+      </div>
+    );
+  }
+  if (!isSignedIn) return <LoginScreen onLogin={handleLogin} />;
+
+  const statusMap = Object.fromEntries(Object.entries(evaluations).map(([id, e]) => [id, e?.status]));
+  const selectedEvaluation = selectedApplicant ? evaluations[selectedApplicant.id] : null;
+
+  const renderDashboard = () => {
+    if (isLoadingApplicants && !applicants.length) {
+      return <div className="flex justify-center py-24"><Loader2 className="w-8 h-8 animate-spin text-blue-400" /></div>;
     }
-  };
-
-  const handleNext = () => {
-    if (currentIndex >= 0 && currentIndex < applicants.length - 1) {
-      handleSelectApplicant(applicants[currentIndex + 1]);
+    if (loadError) {
+      return (
+        <EmptyState icon={Inbox} title="Could not load applicants">
+          <p>{loadError}</p>
+          <button onClick={loadApplicants} className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-sm font-semibold">Try again</button>
+        </EmptyState>
+      );
     }
+    if (!season) {
+      return (
+        <EmptyState icon={CalendarOff} title="No active recruitment season">
+          <p>{isSuperAdmin ? 'Create or activate a season in the admin panel.' : 'Ask the super admin to activate the current season.'}</p>
+          {isSuperAdmin && <AdminButton onClick={() => setView('admin')} />}
+        </EmptyState>
+      );
+    }
+    if (!applicants.length) {
+      return (
+        <EmptyState icon={Inbox} title={`No applicants in ${season.name} yet`}>
+          <p>{isSuperAdmin ? 'Upload the applicant CSV for this season in the admin panel.' : 'The super admin has not uploaded the applicant list yet.'}</p>
+          {isSuperAdmin && <AdminButton onClick={() => setView('admin')} />}
+        </EmptyState>
+      );
+    }
+    return (
+      <ApplicantCard
+        applicant={selectedApplicant}
+        onPrevious={handlePrevious}
+        onNext={handleNext}
+        hasPrevious={currentIndex > 0}
+        hasNext={currentIndex < applicants.length - 1}
+        currentIndex={currentIndex}
+        totalCount={applicants.length}
+        status={selectedEvaluation?.status || 'unreviewed'}
+        onStatusChange={handleStatusChange}
+        note={selectedEvaluation?.note || ''}
+        onNoteSave={handleNoteSave}
+        evaluationMeta={selectedEvaluation}
+        applicants={applicants}
+        selectedApplicant={selectedApplicant}
+        onSelectApplicant={handleSelectApplicant}
+        searchTerm={searchTerm}
+        setSearchTerm={setSearchTerm}
+      />
+    );
   };
-
-  if (!isAuthenticated) return <LoginScreen onLogin={handleLogin} />;
-  if (!isInitialized) return null;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
-      {/* Sticky Navbar with Corner Search */}
       <Navbar
-        applicants={applicants}
-        onOpenUpload={() => setIsUploadOpen(true)}
+        user={session.user}
+        seasonName={season?.name}
+        applicantCount={applicants.length}
+        view={view}
         onOpenList={() => setIsListOpen(true)}
-        onLoadUpdatedCsv={() => loadUpdatedCsvFile(true)}
-        onLoadSampleData={handleLoadSampleData}
+        onOpenAdmin={() => setView('admin')}
+        onOpenDashboard={() => setView('dashboard')}
+        onLogout={handleLogout}
       />
 
-      {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-        {/* Subheader Banner / Info */}
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400 border-b border-slate-800/80 pb-4 print:hidden">
-          <div className="flex items-center gap-2.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>
-              Database source:{' '}
-              <strong className="text-slate-200">{fileName || 'No file loaded'}</strong>
-            </span>
-            {applicants.length > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono font-medium">
-                {applicants.length} {applicants.length === 1 ? 'applicant' : 'applicants'}
-              </span>
-            )}
-            <span className="text-slate-700">|</span>
-            <span className="text-emerald-400 font-medium">
-              Live Multi-Device Sync Active
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => loadUpdatedCsvFile(true)}
-              className="hover:text-emerald-400 transition-colors flex items-center gap-1 font-medium"
-              title="Reload Updated.csv with latest entries"
-            >
-              <RefreshCw className="w-3.5 h-3.5 text-emerald-400" />
-              Reload CSV
-            </button>
-            <span className="text-slate-700">|</span>
-            <button
-              onClick={() => setIsUploadOpen(true)}
-              className="hover:text-blue-400 transition-colors flex items-center gap-1 font-medium"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              Upload New CSV
-            </button>
-            <span className="text-slate-700">|</span>
-            <button
-              onClick={handleClearData}
-              className="hover:text-rose-400 transition-colors flex items-center gap-1"
-            >
-              Clear Data
-            </button>
-          </div>
-        </div>
-
-        {/* Content View: Empty State or Selected Applicant Card */}
-        {applicants.length === 0 ? (
-          <div className="max-w-2xl mx-auto my-12 bg-slate-900 border border-slate-800 rounded-3xl p-8 sm:p-12 text-center space-y-6 shadow-2xl">
-            <div className="w-20 h-20 rounded-3xl bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center mx-auto">
-              <Upload className="w-10 h-10" />
-            </div>
-
-            <div className="space-y-2">
-              <h2 className="text-2xl font-bold text-white">Upload Your Recruitment CSV</h2>
-              <p className="text-sm text-slate-400 max-w-md mx-auto leading-relaxed">
-                Upload your Google Forms / Excel CSV export once. Candidate statuses and notes are saved in this browser.
-              </p>
-            </div>
-
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-              <button
-                onClick={() => loadUpdatedCsvFile(true)}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-sm shadow-lg shadow-emerald-600/30 transition-all"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                Load Updated.csv
-              </button>
-
-              <button
-                onClick={() => setIsUploadOpen(true)}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-sm shadow-lg shadow-blue-600/30 transition-all"
-              >
-                <Upload className="w-4 h-4" />
-                Upload CSV File
-              </button>
-            </div>
-          </div>
+        {view === 'admin' && isSuperAdmin ? (
+          <AdminPanel currentUser={session.user} />
         ) : (
-          <ApplicantCard
-            applicant={selectedApplicant}
-            onPrevious={handlePrevious}
-            onNext={handleNext}
-            hasPrevious={currentIndex > 0}
-            hasNext={currentIndex < applicants.length - 1}
-            currentIndex={currentIndex}
-            totalCount={applicants.length}
-            status={selectedApplicant ? applicantStatuses[selectedApplicant.id] : 'unreviewed'}
-            onStatusChange={handleStatusChange}
-            note={selectedApplicant ? applicantNotes[selectedApplicant.id] : ''}
-            onNoteChange={handleNoteChange}
-            applicants={applicants}
-            selectedApplicant={selectedApplicant}
-            onSelectApplicant={handleSelectApplicant}
-            searchTerm={searchTerm}
-            setSearchTerm={setSearchTerm}
-          />
+          <>
+            {season && (
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400 border-b border-slate-800/80 pb-4 print:hidden">
+                <div className="flex items-center gap-2.5">
+                  <span>
+                    Season: <strong className="text-slate-200">{season.name}</strong>
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono font-medium">
+                    {applicants.length} {applicants.length === 1 ? 'applicant' : 'applicants'}
+                  </span>
+                </div>
+                <SyncIndicator sync={sync} onRetry={refreshEvaluations} />
+              </div>
+            )}
+            {renderDashboard()}
+          </>
         )}
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-slate-900 bg-slate-950/80 py-4 px-6 text-center text-xs text-slate-500 print:hidden flex flex-wrap items-center justify-between gap-2 max-w-7xl mx-auto w-full">
-        <span>AIUB Computer Club &bull; Member Recruitment Portal &bull; Formatted for AIUB ID (<span className="font-mono text-slate-400">xx-xxxxx-x</span>)</span>
-        <span className="text-emerald-400 font-mono text-[11px]">&bull; Multi-Device Sync Connected</span>
+      <footer className="border-t border-slate-900 bg-slate-950/80 py-4 px-6 text-center text-xs text-slate-500 print:hidden max-w-7xl mx-auto w-full">
+        AIUB Computer Club &bull; Member Recruitment Portal
       </footer>
 
-      {/* Upload CSV Modal */}
-      <UploadModal
-        isOpen={isUploadOpen}
-        onClose={() => setIsUploadOpen(false)}
-        onApplicantsLoaded={handleApplicantsLoaded}
-        onLoadUpdatedCsv={() => loadUpdatedCsvFile(true)}
-        onLoadSampleData={handleLoadSampleData}
-        totalLoaded={applicants.length}
-      />
-
-      {/* Drawer: All Applicants List */}
       <ApplicantListDrawer
-        isOpen={isListOpen}
+        isOpen={isListOpen && view === 'dashboard'}
         onClose={() => setIsListOpen(false)}
         applicants={applicants}
         selectedApplicant={selectedApplicant}
         onSelectApplicant={handleSelectApplicant}
-        applicantStatuses={applicantStatuses}
+        applicantStatuses={statusMap}
       />
     </div>
+  );
+}
+
+function AdminButton({ onClick }) {
+  return (
+    <button onClick={onClick} className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-sm">
+      <Settings className="w-4 h-4" /> Open admin panel
+    </button>
+  );
+}
+
+function SyncIndicator({ sync, onRetry }) {
+  if (sync.error) {
+    return (
+      <button onClick={onRetry} className="flex items-center gap-2 text-rose-400 hover:text-rose-300" title={sync.error}>
+        <span className="w-2 h-2 rounded-full bg-rose-500" />
+        Sync problem: {sync.error} — retry
+      </button>
+    );
+  }
+  return (
+    <span className="flex items-center gap-2">
+      <span className={`w-2 h-2 rounded-full ${sync.lastSyncedAt ? 'bg-emerald-500' : 'bg-slate-600'}`} />
+      {sync.lastSyncedAt ? `Synced ${sync.lastSyncedAt.toLocaleTimeString()}` : 'Connecting…'}
+    </span>
   );
 }

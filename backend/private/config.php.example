@@ -1,6 +1,7 @@
 <?php
+// Copy to config.php (same folder, OUTSIDE the web root) and fill in the cPanel database details.
+// Never commit or upload config.php anywhere public.
 define('DB_HOST', 'localhost');
 define('DB_NAME', 'cpaneluser_recruitment');
 define('DB_USER', 'cpaneluser_recruitment');
 define('DB_PASSWORD', 'CHANGE_THIS_PASSWORD');
-?>
