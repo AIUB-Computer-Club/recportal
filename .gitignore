@@ -1,0 +1,19 @@
+# Dependencies & builds
+node_modules
+dist
+release
+
+# Secrets & applicant data (never commit)
+backend/private/config.php
+*.csv
+*.zip
+
+# OS / editor junk
+.DS_Store
+__MACOSX
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.log
+*.local
