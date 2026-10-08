@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CalendarPlus, CheckCircle2, Download, FileSpreadsheet, Loader2, Power, Trash2, Upload, X } from 'lucide-react';
+import { CalendarPlus, CheckCircle2, Download, FileSpreadsheet, Loader2, Power, RotateCcw, Trash2, Upload, UserMinus, X } from 'lucide-react';
 import { api } from '../../api';
 import { parseApplicantsCsv } from '../../utils/csvParser';
 import { card, input, smallButton, primaryButton, formatDate } from './ui';
@@ -9,6 +9,7 @@ export default function SeasonsTab() {
   const [seasons, setSeasons] = useState([]);
   const [error, setError] = useState('');
   const [uploadSeason, setUploadSeason] = useState(null);
+  const [removedSeason, setRemovedSeason] = useState(null);
 
   const loadSeasons = useCallback(async () => {
     try {
@@ -31,7 +32,9 @@ export default function SeasonsTab() {
         error={error}
         onChanged={loadSeasons}
         onUpload={setUploadSeason}
+        onShowRemoved={setRemovedSeason}
       />
+      {removedSeason && <RemovedList season={removedSeason} onClose={() => setRemovedSeason(null)} onChanged={loadSeasons} />}
       {uploadSeason && (
         <UploadSection season={uploadSeason} onClose={() => setUploadSeason(null)} onUploaded={loadSeasons} />
       )}
@@ -39,7 +42,7 @@ export default function SeasonsTab() {
   );
 }
 
-function SeasonsSection({ seasons, error, onChanged, onUpload }) {
+function SeasonsSection({ seasons, error, onChanged, onUpload, onShowRemoved }) {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
@@ -121,6 +124,9 @@ function SeasonsSection({ seasons, error, onChanged, onUpload }) {
                       <a href={api.exportUrl(s.id)} className={`${smallButton} border-slate-700 text-slate-300 hover:bg-slate-800`}>
                         <Download className="w-3.5 h-3.5" /> Export
                       </a>
+                      <button onClick={() => onShowRemoved(s)} className={`${smallButton} border-slate-700 text-slate-300 hover:bg-slate-800`} title="Applicants hidden by a 'Replace the list' upload">
+                        <UserMinus className="w-3.5 h-3.5" /> Removed
+                      </button>
                       {s.isActive ? (
                         <button
                           disabled={busy}
@@ -206,21 +212,24 @@ function UploadSection({ season, onClose, onUploaded }) {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(null); // { fileName, applicants, preview }
   const [result, setResult] = useState(null);
-  const [mode, setMode] = useState('add');
+  // mode: add | replace. shortlistAll / slotsFromColumns: for a sheet PR has already sorted and slotted.
+  const [options, setOptions] = useState({ mode: 'add', shortlistAll: false, slotsFromColumns: false });
+  const mode = options.mode;
   const fileInputRef = useRef(null);
 
-  const runPreview = async (fileName, applicants, uploadMode) => {
-    const preview = await api.uploadApplicants({ seasonId: season.id, fileName, applicants, mode: uploadMode, dryRun: true });
+  const runPreview = async (fileName, applicants, opts) => {
+    const preview = await api.uploadApplicants({ seasonId: season.id, fileName, applicants, ...opts, dryRun: true });
     setPending({ fileName, applicants, preview });
   };
 
-  const changeMode = async (nextMode) => {
-    setMode(nextMode);
+  const changeOption = async (key, value) => {
+    const next = { ...options, [key]: value };
+    setOptions(next);
     if (!pending) return;
     setBusy(true);
     setError('');
     try {
-      await runPreview(pending.fileName, pending.applicants, nextMode);
+      await runPreview(pending.fileName, pending.applicants, next);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -241,7 +250,7 @@ function UploadSection({ season, onClose, onUploaded }) {
     try {
       const applicants = await parseApplicantsCsv(file);
       if (applicants.length === 0) throw new Error('No applicant rows found. Check the column headers.');
-      await runPreview(file.name, applicants, mode);
+      await runPreview(file.name, applicants, options);
     } catch (err) {
       setError(err.message || 'Failed to read CSV');
     } finally {
@@ -253,7 +262,7 @@ function UploadSection({ season, onClose, onUploaded }) {
     setBusy(true);
     setError('');
     try {
-      const res = await api.uploadApplicants({ seasonId: season.id, fileName: pending.fileName, applicants: pending.applicants, mode });
+      const res = await api.uploadApplicants({ seasonId: season.id, fileName: pending.fileName, applicants: pending.applicants, ...options });
       setResult(res);
       setPending(null);
       onUploaded();
@@ -287,7 +296,7 @@ function UploadSection({ season, onClose, onUploaded }) {
             key={option.value}
             className={`flex gap-3 rounded-xl border p-3 cursor-pointer text-sm ${mode === option.value ? 'border-blue-500 bg-blue-500/10' : 'border-slate-700 hover:border-slate-500'}`}
           >
-            <input type="radio" name="upload-mode" value={option.value} checked={mode === option.value} disabled={busy} onChange={() => changeMode(option.value)} className="mt-1" />
+            <input type="radio" name="upload-mode" value={option.value} checked={mode === option.value} disabled={busy} onChange={() => changeOption('mode', option.value)} className="mt-1" />
             <span>
               <span className="block font-semibold text-white">{option.title}</span>
               <span className="block text-xs text-slate-400">{option.text}</span>
@@ -295,6 +304,17 @@ function UploadSection({ season, onClose, onUploaded }) {
           </label>
         ))}
       </fieldset>
+
+      <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-300">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={options.shortlistAll} disabled={busy} onChange={(e) => changeOption('shortlistAll', e.target.checked)} />
+          Everyone in this file is shortlisted
+        </label>
+        <label className="flex items-center gap-2" title="Use when PR already assigned slots in the sheet. Columns named Slot / Viva Slot / Time Slot and Venue / Room are recognised.">
+          <input type="checkbox" checked={options.slotsFromColumns} disabled={busy} onChange={(e) => changeOption('slotsFromColumns', e.target.checked)} />
+          Create slots from the file's Slot and Venue columns
+        </label>
+      </div>
 
       {!pending && (
         <div
@@ -342,9 +362,30 @@ function UploadSection({ season, onClose, onUploaded }) {
             {summary.restored > 0 && <span className="px-2 py-1 rounded bg-teal-500/15 text-teal-300">{summary.restored} restored</span>}
             <span className="px-2 py-1 rounded bg-amber-500/15 text-amber-300">{summary.removed} removed</span>
             <span className="px-2 py-1 rounded bg-rose-500/15 text-rose-300">{summary.rejectedRows.length} rejected</span>
+            {summary.shortlisted > 0 && <span className="px-2 py-1 rounded bg-blue-500/15 text-blue-300">{summary.shortlisted} shortlisted</span>}
+            {summary.slotAssigned > 0 && (
+              <span className="px-2 py-1 rounded bg-blue-500/15 text-blue-300">
+                {summary.slotsCreated} slot{summary.slotsCreated === 1 ? '' : 's'} created, {summary.slotAssigned} assigned
+              </span>
+            )}
           </div>
           {summary.removed > 0 && (
             <p className="text-xs text-slate-400">Removed applicants are hidden from boards; their evaluations are kept and come back if they reappear in a later upload.</p>
+          )}
+          {summary.removedEmailed?.length > 0 && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-100 space-y-1">
+              <p className="font-semibold">
+                {summary.removedEmailed.length} of the people being removed already received emails:
+              </p>
+              <ul className="space-y-0.5">
+                {summary.removedEmailed.map((r) => (
+                  <li key={r.studentId}>
+                    <span className="font-mono">{r.studentId}</span> {r.name} — {r.emails}
+                  </li>
+                ))}
+              </ul>
+              <p className="text-amber-200/80">Nothing is sent automatically. If needed, send them a cancellation from Emails → New email → "removed applicants who received…".</p>
+            </div>
           )}
           {summary.rejectedRows.length > 0 && (
             <ul className="text-xs text-rose-300 space-y-0.5 max-h-40 overflow-y-auto">
@@ -367,6 +408,92 @@ function UploadSection({ season, onClose, onUploaded }) {
               </button>
             </div>
           )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// Applicants hidden by a "Replace the list" upload, with what they had been emailed and a Restore button.
+function RemovedList({ season, onClose, onChanged }) {
+  const [rows, setRows] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      setRows((await api.removedApplicants(season.id)).removed);
+    } catch (err) {
+      setError(err.message);
+    }
+  }, [season.id]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const restore = async (studentIds) => {
+    setBusy(true);
+    setError('');
+    try {
+      await api.restoreApplicants(season.id, studentIds);
+      await load();
+      onChanged();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className={card}>
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+          <UserMinus className="w-5 h-5 text-amber-400" /> Removed applicants — {season.name}
+        </h2>
+        <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg" title="Close">
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+      <p className="text-xs text-slate-400">Hidden from boards and new emails. Their evaluations, notes and email history are kept; Restore brings them back exactly as they were.</p>
+      <ErrorText>{error}</ErrorText>
+      {rows === null ? (
+        <p className="text-sm text-slate-500">Loading…</p>
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-slate-500">Nobody has been removed from this season.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs uppercase tracking-wider text-slate-500">
+              <tr>
+                <th className="py-2 pr-3">Applicant</th>
+                <th className="py-2 pr-3">Removed</th>
+                <th className="py-2 pr-3">Already emailed</th>
+                <th className="py-2 text-right">
+                  <button disabled={busy} onClick={() => restore(rows.map((r) => r.studentId))} className={`${smallButton} border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10`}>
+                    Restore all
+                  </button>
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800">
+              {rows.map((r) => (
+                <tr key={r.studentId}>
+                  <td className="py-2 pr-3">
+                    <span className="font-mono text-xs text-blue-300">{r.studentId}</span> {r.name}
+                  </td>
+                  <td className="py-2 pr-3 text-xs text-slate-400 whitespace-nowrap">{formatDate(r.removedAt)}</td>
+                  <td className={`py-2 pr-3 text-xs ${r.emails ? 'text-amber-300' : 'text-slate-500'}`}>{r.emails || 'nothing'}</td>
+                  <td className="py-2 text-right">
+                    <button disabled={busy} onClick={() => restore([r.studentId])} className={`${smallButton} border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10`}>
+                      <RotateCcw className="w-3.5 h-3.5" /> Restore
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
     </section>

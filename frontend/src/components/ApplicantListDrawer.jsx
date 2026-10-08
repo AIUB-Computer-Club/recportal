@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { X, Search, User } from 'lucide-react';
+import { slotName } from './pr/constants';
 
 export default function ApplicantListDrawer({
   isOpen,
@@ -12,13 +13,20 @@ export default function ApplicantListDrawer({
   const [filterDept, setFilterDept] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [filterText, setFilterText] = useState('');
+  const [filterSlot, setFilterSlot] = useState('ALL');
 
   if (!isOpen) return null;
 
   // Extract unique departments
   const departments = ['ALL', ...new Set(applicants.map((a) => a.department).filter(Boolean))];
 
+  // Slots used in this list, in schedule order.
+  const slots = [...new Map(applicants.filter((a) => a.slot).map((a) => [a.slot.id, a.slot])).values()].sort((a, b) => a.position - b.position);
+  const hasSlots = slots.length > 0;
+
   const filtered = applicants.filter((app) => {
+    const matchesSlot = filterSlot === 'ALL' || (filterSlot === 'NONE' ? !app.slot : String(app.slot?.id) === filterSlot);
+    if (!matchesSlot) return false;
     const matchesDept = filterDept === 'ALL' || app.department === filterDept;
     const currentStatus = applicantStatuses[app.id] || 'unreviewed';
     const matchesStatus = filterStatus === 'ALL' || currentStatus === filterStatus;
@@ -30,6 +38,10 @@ export default function ApplicantListDrawer({
 
     return matchesDept && matchesStatus && matchesText;
   });
+  // Group by slot (schedule order), then student ID. Slots are a guide only: anyone can be opened.
+  if (hasSlots) {
+    filtered.sort((a, b) => (a.slot?.position ?? 1e9) - (b.slot?.position ?? 1e9) || a.id.localeCompare(b.id));
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm animate-fade-in">
@@ -88,22 +100,43 @@ export default function ApplicantListDrawer({
               <option value="ALL">All Statuses</option>
               <option value="unreviewed">Unreviewed</option>
               <option value="interviewed">Interviewed</option>
+              <option value="selected">Selected</option>
               <option value="hold">On Hold</option>
               <option value="rejected">Rejected</option>
             </select>
           </div>
+          {hasSlots && (
+            <select
+              value={filterSlot}
+              onChange={(e) => setFilterSlot(e.target.value)}
+              aria-label="Filter by slot"
+              className="w-full text-xs bg-slate-800 border border-slate-700 text-slate-300 rounded-lg px-2.5 py-1.5 outline-none focus:border-blue-500"
+            >
+              <option value="ALL">All slots</option>
+              {slots.map((sl) => (
+                <option key={sl.id} value={String(sl.id)}>{slotName(sl)}</option>
+              ))}
+              <option value="NONE">No slot</option>
+            </select>
+          )}
         </div>
 
         {/* List of candidates */}
         <div className="flex-1 overflow-y-auto divide-y divide-slate-800/60 p-2">
           {filtered.length > 0 ? (
-            filtered.map((app) => {
+            filtered.map((app, index) => {
               const isSelected = selectedApplicant?.id === app.id;
               const status = applicantStatuses[app.id] || 'unreviewed';
+              const startsGroup = hasSlots && (index === 0 || filtered[index - 1].slot?.id !== app.slot?.id);
 
               return (
+                <React.Fragment key={app.id}>
+                {startsGroup && (
+                  <div className="px-2 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-blue-300">
+                    {app.slot ? slotName(app.slot) : 'No slot'}
+                  </div>
+                )}
                 <div
-                  key={app.id}
                   onClick={() => {
                     onSelectApplicant(app);
                     onClose();
@@ -175,6 +208,7 @@ export default function ApplicantListDrawer({
                     </span>
                   </div>
                 </div>
+                </React.Fragment>
               );
             })
           ) : (

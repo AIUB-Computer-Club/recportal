@@ -15,9 +15,26 @@ function placeholder_key($label) {
     return preg_replace('/[^a-z0-9]/', '', mb_strtolower((string) $label));
 }
 
+// "10 Oct 2026, 10:00 AM – 11:00 AM" / "Saturday, 10 October 2026" for a slot row (or '' when unknown).
+function slot_time_text($startsAt, $endsAt) {
+    if (!$startsAt) return '';
+    $start = strtotime($startsAt);
+    if ($start === false) return '';
+    $text = date('j M Y, g:i A', $start);
+    $end = $endsAt ? strtotime($endsAt) : false;
+    if ($end !== false && $end > $start) $text .= ' – ' . (date('Y-m-d', $end) === date('Y-m-d', $start) ? date('g:i A', $end) : date('j M Y, g:i A', $end));
+    return $text;
+}
+
+function slot_date_text($startsAt) {
+    $start = $startsAt ? strtotime($startsAt) : false;
+    return $start === false ? '' : date('l, j F Y', $start);
+}
+
 // Variables for one applicant: key => array(label, value).
-// $data = parsed applicant (applicants.data), $raw = original CSV row (applicants.raw).
-function applicant_vars(array $data, array $raw, $seasonName, $status) {
+// $data = parsed applicant (applicants.data), $raw = original CSV row (applicants.raw),
+// $slot = the viva slot assigned in the portal (label, starts_at, ends_at, venue) or null.
+function applicant_vars(array $data, array $raw, $seasonName, $status, $slot = null) {
     $vars = array();
     foreach ($raw as $header => $value) {
         $key = placeholder_key($header);
@@ -37,11 +54,28 @@ function applicant_vars(array $data, array $raw, $seasonName, $status) {
     foreach ($builtIn as $label => $value) {
         $vars[placeholder_key($label)] = array('label' => $label, 'value' => trim((string) $value));
     }
+
+    // Slot placeholders: the portal's slot when one is assigned; otherwise a CSV column with the
+    // same name (e.g. a PR sheet's "Slot" column); otherwise empty (that applicant is skipped).
+    $slotValues = array(
+        'Slot' => $slot ? $slot['label'] : null,
+        'Slot Time' => $slot ? slot_time_text($slot['starts_at'], $slot['ends_at']) : null,
+        'Slot Date' => $slot ? slot_date_text($slot['starts_at']) : null,
+        'Venue' => $slot ? $slot['venue'] : null,
+    );
+    foreach ($slotValues as $label => $value) {
+        $key = placeholder_key($label);
+        if ($value !== null && trim((string) $value) !== '') {
+            $vars[$key] = array('label' => $label, 'value' => trim((string) $value));
+        } elseif (!isset($vars[$key])) {
+            $vars[$key] = array('label' => $label, 'value' => '');
+        }
+    }
     return $vars;
 }
 
 function builtin_placeholder_labels() {
-    return array('Full Name', 'First Name', 'Last Name', 'Student ID', 'Email', 'Department', 'Season', 'Status');
+    return array('Full Name', 'First Name', 'Last Name', 'Student ID', 'Email', 'Department', 'Season', 'Status', 'Slot', 'Slot Time', 'Slot Date', 'Venue');
 }
 
 // Placeholders used in a text: list of array(raw text inside braces, key).

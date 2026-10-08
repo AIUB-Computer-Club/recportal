@@ -32,6 +32,7 @@ function campaign_out(array $c, array $seasonInfo, $withPending = true) {
         'status' => $c['status'],
         'pauseReason' => $c['pause_reason'],
         'statuses' => decode_status_filter($c['status_filter']),
+        'filter' => normalize_recipient_filter($c['status_filter']),
         'templateId' => $c['template_id'] !== null ? (int) $c['template_id'] : null,
         'subject' => $c['subject'],
         'body' => $c['body'],
@@ -115,6 +116,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             'recentTests' => array_map('message_out', $tests->fetchAll()),
             'perMinute' => defined('MAIL_PER_MINUTE') ? MAIL_PER_MINUTE : 3,
             'canSend' => can_send_email($user),
+            // For the recipient filter on New email.
+            'slots' => array_map(function ($s) {
+                return array('id' => (int) $s['id'], 'label' => $s['label'], 'startsAt' => $s['starts_at'], 'endsAt' => $s['ends_at'], 'venue' => $s['venue']);
+            }, $pdo->query('SELECT id, label, starts_at, ends_at, venue FROM slots WHERE season_id = ' . (int) $season['id'] . ' ORDER BY position, id')->fetchAll()),
         ));
     }
 
@@ -241,7 +246,17 @@ if ($action === 'prepare') {
     } else {
         $name = trim(isset($body['name']) ? (string) $body['name'] : '');
         if ($name === '' || mb_strlen($name) > 100) fail(422, 'Give this email a name, e.g. "Viva slot" (max 100 characters).');
-        $statuses = isset($body['statuses']) && is_array($body['statuses']) ? array_values(array_intersect($body['statuses'], CAMPAIGN_STATUSES_ALLOWED)) : array();
+        $filter = normalize_recipient_filter(array(
+            'statuses' => isset($body['statuses']) ? $body['statuses'] : array(),
+            'shortlisted' => !empty($body['shortlisted']),
+            'slotIds' => isset($body['slotIds']) ? $body['slotIds'] : array(),
+            'callOutcomes' => isset($body['callOutcomes']) ? $body['callOutcomes'] : array(),
+            'removedReceived' => isset($body['removedReceived']) ? $body['removedReceived'] : null,
+        ));
+        if ($filter['removedReceived']) {
+            $source = load_campaign($filter['removedReceived']);
+            if ($source['season_id'] !== $season['id']) fail(422, 'Choose an email from this season.');
+        }
         $tpl = $pdo->prepare('SELECT * FROM email_templates WHERE id = ?');
         $tpl->execute(array(isset($body['templateId']) ? (int) $body['templateId'] : 0));
         $template = $tpl->fetch();
@@ -253,7 +268,7 @@ if ($action === 'prepare') {
         if ((int) $exists->fetchColumn() > 0) fail(409, 'An email with this name already exists in this season. Open it instead.');
 
         $pdo->prepare('INSERT INTO email_campaigns (season_id, name, template_id, subject, body, status_filter, status, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-            ->execute(array($season['id'], $name, $template['id'], $template['subject'], $template['body'], json_encode($statuses), 'draft', $user['id']));
+            ->execute(array($season['id'], $name, $template['id'], $template['subject'], $template['body'], json_encode($filter), 'draft', $user['id']));
         $campaign = load_campaign($pdo->lastInsertId());
         audit($user['id'], $season['id'], null, 'email_create', null, $name);
     }

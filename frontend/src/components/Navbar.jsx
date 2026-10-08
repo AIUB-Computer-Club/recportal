@@ -1,5 +1,5 @@
 import React from 'react';
-import { ClipboardList, LayoutDashboard, LogOut, Mail, Settings, Users } from 'lucide-react';
+import { LayoutDashboard, LogOut, Settings, Users } from 'lucide-react';
 import { BRAND_LOGO, BRAND_NAME } from '../config';
 
 const buttonClass =
@@ -12,13 +12,10 @@ const ROLE_LABEL = { super_admin: 'Super admin', pr: 'PR', board: 'Viva board' }
 const NAV = {
   super_admin: [
     { view: 'dashboard', label: 'Viva dashboard', icon: LayoutDashboard },
-    { view: 'applicants', label: 'Applicants', icon: ClipboardList },
     { view: 'admin', label: 'Admin', icon: Settings }
   ],
-  pr: [
-    { view: 'applicants', label: 'Applicants', icon: ClipboardList },
-    { view: 'emails', label: 'Emails', icon: Mail }
-  ],
+  // PR has a single dashboard (the admin panel, limited to their tabs), so no switcher is needed.
+  pr: [],
   board: []
 };
 

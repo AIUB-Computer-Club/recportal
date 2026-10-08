@@ -5,8 +5,6 @@ import ApplicantCard from './components/ApplicantCard';
 import ApplicantListDrawer from './components/ApplicantListDrawer';
 import LoginScreen from './components/LoginScreen';
 import AdminPanel from './components/admin/AdminPanel';
-import EmailsTab from './components/admin/emails/EmailsTab';
-import ApplicantsWorkspace from './components/pr/ApplicantsWorkspace';
 import { api, setCsrfToken, setUnauthorizedHandler } from './api';
 
 const POLL_INTERVAL_MS = 10000;
@@ -37,6 +35,7 @@ export default function App() {
   const [evaluations, setEvaluations] = useState({});
   const [sync, setSync] = useState({ lastSyncedAt: null, error: '' });
   const [isListOpen, setIsListOpen] = useState(false);
+  const [removedNotice, setRemovedNotice] = useState(null);
 
   // Guards against a slow poll overwriting a save that happened after it started.
   const writeSeqRef = useRef(0);
@@ -66,8 +65,8 @@ export default function App() {
   const handleSession = (data) => {
     setCsrfToken(data.csrfToken);
     setSession({ status: 'in', user: data.user, notice: '' });
-    // PR works in the Applicants workspace; boards and super admins start on the viva dashboard.
-    setView(data.user.role === 'pr' ? 'applicants' : 'dashboard');
+    // PR works in the shared admin dashboard; boards and super admins start on the viva dashboard.
+    setView(data.user.role === 'pr' ? 'admin' : 'dashboard');
   };
 
   // Restore an existing session on page load.
@@ -133,6 +132,23 @@ export default function App() {
       document.removeEventListener('visibilitychange', tick);
     };
   }, [isSignedIn, view, refreshEvaluations]);
+
+  // A full student ID that is not in the list may belong to someone removed from it.
+  useEffect(() => {
+    const id = searchTerm.trim();
+    if (!isSignedIn || view !== 'dashboard' || !/^\d{2}-\d{5}-\d$/.test(id) || applicants.some((a) => a.id === id)) {
+      setRemovedNotice(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .lookupApplicant(id)
+      .then((d) => !cancelled && setRemovedNotice(d.removedMatch))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [searchTerm, applicants, isSignedIn, view]);
 
   // Start loading applicant photos as soon as the list is available.
   useEffect(() => {
@@ -244,6 +260,13 @@ export default function App() {
       );
     }
     return (
+      <>
+      {removedNotice && (
+        <div role="status" className="max-w-5xl mx-auto rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+          <span className="font-mono">{removedNotice.studentId}</span> {removedNotice.name} was <strong>removed from the applicant list</strong>
+          {removedNotice.removedAt ? ` on ${new Date(removedNotice.removedAt.replace(' ', 'T')).toLocaleString()}` : ''}. Check with the super admin before taking their viva.
+        </div>
+      )}
       <ApplicantCard
         applicant={selectedApplicant}
         onPrevious={handlePrevious}
@@ -263,6 +286,7 @@ export default function App() {
         searchTerm={searchTerm}
         setSearchTerm={setSearchTerm}
       />
+      </>
     );
   };
 
@@ -279,15 +303,9 @@ export default function App() {
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-        {view === 'admin' && isSuperAdmin ? (
+        {(view === 'admin' && isSuperAdmin) || isPR ? (
           <AdminPanel currentUser={session.user} />
-        ) : view === 'applicants' && (isPR || isSuperAdmin) ? (
-          <ApplicantsWorkspace />
-        ) : view === 'emails' && isPR ? (
-          <div className="max-w-5xl mx-auto">
-            <EmailsTab />
-          </div>
-        ) : isPR ? null : (
+        ) : (
           <>
             {season && (
               <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400 border-b border-slate-800/80 pb-4 print:hidden">

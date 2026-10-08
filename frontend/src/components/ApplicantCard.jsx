@@ -26,6 +26,7 @@ import {
 import ImageViewerModal from './ImageViewerModal';
 import SearchCorner from './SearchCorner';
 import NotesEditor from './NotesEditor';
+import { slotName } from './pr/constants';
 
 // Server timestamps are "YYYY-MM-DD HH:MM:SS"; show just the time for today, else date + time.
 function formatTime(value) {
@@ -270,6 +271,14 @@ export default function ApplicantCard({
                 <span className="px-3 py-1 bg-slate-700/60 text-slate-200 border border-slate-600/60 rounded-lg font-semibold text-xs uppercase tracking-wider">
                   {applicant.department}
                 </span>
+                {applicant.slot && (
+                  <span className="px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-blue-500/15 text-blue-200 border border-blue-500/30" title="Viva slot (applicants may come at another time for a valid reason)">
+                    {slotName(applicant.slot)}
+                  </span>
+                )}
+                {applicant.phoneConfirmed && (
+                  <span className="px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Confirmed by phone</span>
+                )}
                 {status && status !== 'unreviewed' && (
                   <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                     {status}

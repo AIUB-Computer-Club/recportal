@@ -5,6 +5,7 @@ import { input, smallButton } from '../admin/ui';
 import ErrorText from '../admin/ErrorText';
 import { NewBadge } from '../admin/emails/Badges';
 import CallLog from './CallLog';
+import SlotsPanel from './SlotsPanel';
 import { CALL_OUTCOMES, EVALUATION_LABELS, outcomeInfo, slotName } from './constants';
 
 const REFRESH_MS = 30000;
@@ -151,7 +152,7 @@ export default function ApplicantsWorkspace() {
     <div className="max-w-7xl mx-auto space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-white">Applicants</h1>
+          <h2 className="text-lg font-semibold text-white">Applicants</h2>
           <p className="text-sm text-slate-400">
             {data.season.name} · {counts.total} applicants · <span className="text-blue-300">{counts.shortlisted} shortlisted</span> ·{' '}
             <span className="text-emerald-300">{counts.confirmed} confirmed by phone</span> · <span className="text-amber-300">{counts.notCalled} shortlisted, not called yet</span>
@@ -161,6 +162,8 @@ export default function ApplicantsWorkspace() {
           <RefreshCw className="w-3.5 h-3.5" /> Refresh
         </button>
       </div>
+
+      <SlotsPanel slots={data.slots} applicants={data.applicants} selectedIds={selectedIds} onChanged={load} />
 
       {/* Filters */}
       <div className="grid gap-2 grid-cols-2 md:grid-cols-5">
@@ -207,6 +210,24 @@ export default function ApplicantsWorkspace() {
             <button disabled={busy} onClick={() => act({ action: 'shortlist', studentIds: selectedIds, shortlisted: false })} className={`${smallButton} border-slate-700 text-slate-300 hover:bg-slate-800`}>
               Remove from shortlist
             </button>
+            {hasSlots && (
+              <>
+                <label className="sr-only" htmlFor="pr-bulk-slot">Move selected to slot</label>
+                <select
+                  id="pr-bulk-slot"
+                  value=""
+                  disabled={busy}
+                  onChange={(e) => e.target.value && act({ action: 'assign', studentIds: selectedIds, slotId: e.target.value === 'none' ? null : Number(e.target.value) })}
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs"
+                >
+                  <option value="">Move to slot…</option>
+                  {data.slots.map((s) => (
+                    <option key={s.id} value={s.id}>{slotName(s)}</option>
+                  ))}
+                  <option value="none">No slot</option>
+                </select>
+              </>
+            )}
             <label className="sr-only" htmlFor="pr-bulk-call">Log call outcome for selected</label>
             <select
               id="pr-bulk-call"

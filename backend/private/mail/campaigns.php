@@ -37,24 +37,68 @@ function is_new_applicant($addedAt, array $seasonInfo) {
     return $seasonInfo['hasEarlierUploads'] && $addedAt !== null && $addedAt === $seasonInfo['lastUploadedAt'];
 }
 
-function decode_status_filter($json) {
-    $list = json_decode((string) $json, true);
-    return is_array($list) ? array_values(array_intersect($list, CAMPAIGN_STATUSES_ALLOWED)) : array();
+const CALL_FILTER_VALUES = array('none', 'confirmed', 'no_answer', 'call_back', 'switched_off', 'wrong_number', 'declined', 'other');
+
+// Who an email is for. Stored as JSON in email_campaigns.status_filter:
+//   statuses        evaluation statuses (empty = any)
+//   shortlisted     true = only shortlisted applicants
+//   slotIds         only these slots (0 = "no slot")
+//   callOutcomes    last call outcome ('none' = never called)
+//   removedReceived campaign ID: removed applicants who were sent that email (cancellation notices)
+// Older campaigns stored a plain list of statuses; that is still understood.
+function normalize_recipient_filter($filter) {
+    if (is_string($filter)) $filter = json_decode($filter, true);
+    if (!is_array($filter)) $filter = array();
+    if ($filter && array_keys($filter) === range(0, count($filter) - 1)) $filter = array('statuses' => $filter);
+    $list = function ($key, $allowed = null) use ($filter) {
+        $values = isset($filter[$key]) && is_array($filter[$key]) ? array_values($filter[$key]) : array();
+        return $allowed === null ? $values : array_values(array_intersect($values, $allowed));
+    };
+    return array(
+        'statuses' => $list('statuses', CAMPAIGN_STATUSES_ALLOWED),
+        'shortlisted' => !empty($filter['shortlisted']),
+        'slotIds' => array_values(array_map('intval', $list('slotIds'))),
+        'callOutcomes' => $list('callOutcomes', CALL_FILTER_VALUES),
+        'removedReceived' => !empty($filter['removedReceived']) ? (int) $filter['removedReceived'] : null,
+    );
 }
 
-// Active (not removed) applicants of a season whose evaluation status is in $statuses (all if empty).
-function season_recipients($seasonId, array $statuses) {
+// Kept for callers that only need the evaluation statuses.
+function decode_status_filter($json) {
+    $f = normalize_recipient_filter($json);
+    return $f['statuses'];
+}
+
+// Applicants of a season matching a recipient filter (see normalize_recipient_filter).
+function season_recipients($seasonId, $filter = array()) {
+    $f = normalize_recipient_filter($filter);
     $stmt = db()->prepare(
-        "SELECT a.student_id, a.full_name, a.email, a.data, a.raw, a.added_at, COALESCE(e.status, 'unreviewed') AS status
+        "SELECT a.student_id, a.full_name, a.email, a.data, a.raw, a.added_at, a.shortlisted, a.slot_id, a.is_removed,
+                COALESCE(e.status, 'unreviewed') AS status,
+                s.label AS slot_label, s.starts_at AS slot_starts_at, s.ends_at AS slot_ends_at, s.venue AS slot_venue,
+                (SELECT c.outcome FROM call_logs c WHERE c.season_id = a.season_id AND c.student_id = a.student_id ORDER BY c.id DESC LIMIT 1) AS last_call
          FROM applicants a
          LEFT JOIN evaluations e ON e.season_id = a.season_id AND e.student_id = a.student_id
-         WHERE a.season_id = ? AND a.is_removed = 0
+         LEFT JOIN slots s ON s.id = a.slot_id
+         WHERE a.season_id = ? AND a.is_removed = ?
          ORDER BY a.position, a.id"
     );
-    $stmt->execute(array($seasonId));
+    $stmt->execute(array($seasonId, $f['removedReceived'] ? 1 : 0));
+
+    $received = null;
+    if ($f['removedReceived']) {
+        $r = db()->prepare("SELECT student_id FROM email_messages WHERE campaign_id = ? AND status IN ('sent', 'bounced')");
+        $r->execute(array($f['removedReceived']));
+        $received = array_flip($r->fetchAll(PDO::FETCH_COLUMN));
+    }
+
     $rows = array();
     foreach ($stmt->fetchAll() as $row) {
-        if ($statuses && !in_array($row['status'], $statuses, true)) continue;
+        if ($received !== null && !isset($received[$row['student_id']])) continue;
+        if ($f['statuses'] && !in_array($row['status'], $f['statuses'], true)) continue;
+        if ($f['shortlisted'] && !$row['shortlisted']) continue;
+        if ($f['slotIds'] && !in_array((int) $row['slot_id'], $f['slotIds'], true)) continue;
+        if ($f['callOutcomes'] && !in_array($row['last_call'] === null ? 'none' : $row['last_call'], $f['callOutcomes'], true)) continue;
         $row['data'] = json_decode($row['data'], true) ?: array();
         $row['raw'] = json_decode($row['raw'], true) ?: array();
         $rows[] = $row;
@@ -63,7 +107,13 @@ function season_recipients($seasonId, array $statuses) {
 }
 
 function recipient_vars(array $row, $seasonName) {
-    return applicant_vars($row['data'], $row['raw'], $seasonName, $row['status']);
+    $slot = !empty($row['slot_id']) ? array(
+        'label' => $row['slot_label'],
+        'starts_at' => $row['slot_starts_at'],
+        'ends_at' => $row['slot_ends_at'],
+        'venue' => $row['slot_venue'],
+    ) : null;
+    return applicant_vars($row['data'], $row['raw'], $seasonName, $row['status'], $slot);
 }
 
 // Placeholders that exist for this season: CSV headers + built-ins.
@@ -106,7 +156,7 @@ function campaign_pending_rows(array $campaign) {
     $stmt->execute(array($campaign['id']));
     $handled = array_flip($stmt->fetchAll(PDO::FETCH_COLUMN));
     $pending = array();
-    foreach (season_recipients($campaign['season_id'], decode_status_filter($campaign['status_filter'])) as $row) {
+    foreach (season_recipients($campaign['season_id'], $campaign['status_filter']) as $row) {
         if (!isset($handled[$row['student_id']])) $pending[] = $row;
     }
     return $pending;

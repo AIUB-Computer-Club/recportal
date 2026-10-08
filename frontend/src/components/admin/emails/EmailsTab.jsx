@@ -10,6 +10,7 @@ import Review from './Review';
 import CampaignDetail from './CampaignDetail';
 import Templates from './Templates';
 import EmailApplicants from './EmailApplicants';
+import { CALL_OUTCOMES, outcomeInfo } from '../../pr/constants';
 
 const SECTIONS = [
   { id: 'emails', label: 'Emails' },
@@ -87,6 +88,8 @@ export default function EmailsTab() {
 
           {view?.type === 'new' && (
             <NewEmail
+              slots={list?.slots || []}
+              campaigns={list?.campaigns || []}
               onCancel={() => setView(null)}
               onPrepared={(campaignId, prepared) => {
                 setView({ type: 'review', campaignId, prepared });
@@ -152,7 +155,7 @@ export default function EmailsTab() {
                         <Mail className="w-4 h-4 text-blue-400" /> {c.name} <Pill status={c.status} map={CAMPAIGN_STATUS} />
                       </h3>
                       <p className="text-xs text-slate-400">
-                        To: {c.statuses.length ? c.statuses.map((s) => APPLICANT_STATUSES.find((x) => x.value === s)?.label || s).join(', ') : 'all applicants'}
+                        To: {describeFilter(c.filter, list.slots, list.campaigns)}
                       </p>
                       {c.pauseReason && <p className="text-xs text-amber-300">{c.pauseReason}</p>}
                     </div>
@@ -208,11 +211,32 @@ export default function EmailsTab() {
   );
 }
 
-function NewEmail({ onCancel, onPrepared }) {
+// Plain-language summary of who an email is for.
+function describeFilter(filter, slots, campaigns) {
+  if (!filter) return 'all applicants';
+  if (filter.removedReceived) {
+    const source = campaigns.find((c) => c.id === filter.removedReceived);
+    return `removed applicants who received "${source?.name || 'an earlier email'}"`;
+  }
+  const parts = [];
+  if (filter.shortlisted) parts.push('shortlisted');
+  if (filter.statuses?.length) parts.push(`evaluation: ${filter.statuses.map((s) => APPLICANT_STATUSES.find((x) => x.value === s)?.label || s).join(' / ')}`);
+  if (filter.slotIds?.length) parts.push(`slots: ${filter.slotIds.map((id) => (id === 0 ? 'no slot' : slots.find((s) => s.id === id)?.label || '?')).join(', ')}`);
+  if (filter.callOutcomes?.length) parts.push(`last call: ${filter.callOutcomes.map((o) => (o === 'none' ? 'not called' : outcomeInfo(o)?.label || o)).join(' / ')}`);
+  return parts.length ? parts.join(' · ') : 'all applicants';
+}
+
+function NewEmail({ slots, campaigns, onCancel, onPrepared }) {
   const [templates, setTemplates] = useState(null);
   const [name, setName] = useState('');
   const [templateId, setTemplateId] = useState('');
-  const [statuses, setStatuses] = useState(['selected']);
+  // Slot emails go out before vivas, so the default audience is the shortlist, not an evaluation status.
+  const [audience, setAudience] = useState('active'); // active | removed
+  const [shortlisted, setShortlisted] = useState(true);
+  const [statuses, setStatuses] = useState([]);
+  const [slotIds, setSlotIds] = useState([]);
+  const [callOutcomes, setCallOutcomes] = useState([]);
+  const [removedFrom, setRemovedFrom] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -229,14 +253,18 @@ function NewEmail({ onCancel, onPrepared }) {
       .catch((err) => setError(err.message));
   }, []);
 
-  const toggle = (value) => setStatuses((s) => (s.includes(value) ? s.filter((x) => x !== value) : [...s, value]));
+  const toggleIn = (setter) => (value) => setter((list) => (list.includes(value) ? list.filter((x) => x !== value) : [...list, value]));
 
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
     setError('');
     try {
-      const prepared = await api.emailAction({ action: 'prepare', name: name.trim(), templateId: Number(templateId), statuses });
+      const filter =
+        audience === 'removed'
+          ? { removedReceived: Number(removedFrom) }
+          : { shortlisted, statuses, slotIds, callOutcomes };
+      const prepared = await api.emailAction({ action: 'prepare', name: name.trim(), templateId: Number(templateId), ...filter });
       onPrepared(prepared.campaignId, prepared);
     } catch (err) {
       setError(err.message);
@@ -283,20 +311,58 @@ function NewEmail({ onCancel, onPrepared }) {
           <input id="new-email-name" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} className={`${input} w-full`} placeholder="e.g. Viva slot" />
         </div>
       </div>
-      <fieldset>
-        <legend className="text-xs text-slate-300 mb-1.5">Send to applicants whose evaluation is</legend>
-        <div className="flex flex-wrap gap-3">
-          {APPLICANT_STATUSES.map((s) => (
-            <label key={s.value} className="flex items-center gap-2 text-sm text-slate-200">
-              <input type="checkbox" checked={statuses.includes(s.value)} onChange={() => toggle(s.value)} /> {s.label}
-            </label>
-          ))}
+      <fieldset className="space-y-3">
+        <legend className="text-xs text-slate-300 mb-1.5">Who should get it</legend>
+        <div className="flex flex-wrap gap-4 text-sm text-slate-200">
+          <label className="flex items-center gap-2">
+            <input type="radio" name="audience" checked={audience === 'active'} onChange={() => setAudience('active')} /> Applicants in the list
+          </label>
+          <label className={`flex items-center gap-2 ${campaigns.length ? '' : 'opacity-40'}`}>
+            <input type="radio" name="audience" disabled={!campaigns.length} checked={audience === 'removed'} onChange={() => setAudience('removed')} /> Removed applicants who already got an email (e.g. a cancellation)
+          </label>
         </div>
-        {statuses.length === 0 && <p className="text-xs text-amber-300 mt-1">No status ticked: every applicant in the season will be included.</p>}
+
+        {audience === 'removed' ? (
+          <div>
+            <label htmlFor="removed-from" className="block text-xs text-slate-400 mb-1">Removed applicants who received</label>
+            <select id="removed-from" value={removedFrom} onChange={(e) => setRemovedFrom(e.target.value)} className={`${input} w-full sm:w-80`}>
+              <option value="">Choose an email…</option>
+              {campaigns.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <>
+            <label className="flex items-center gap-2 text-sm text-slate-200">
+              <input type="checkbox" checked={shortlisted} onChange={(e) => setShortlisted(e.target.checked)} /> Only shortlisted applicants
+            </label>
+            <FilterChips label="Evaluation" options={APPLICANT_STATUSES} selected={statuses} onToggle={toggleIn(setStatuses)} hint="none ticked = any" />
+            {slots.length > 0 && (
+              <FilterChips
+                label="Slot"
+                options={[...slots.map((s) => ({ value: s.id, label: s.label })), { value: 0, label: 'No slot' }]}
+                selected={slotIds}
+                onToggle={toggleIn(setSlotIds)}
+                hint="none ticked = any"
+              />
+            )}
+            <FilterChips
+              label="Last call"
+              options={[{ value: 'none', label: 'Not called' }, ...CALL_OUTCOMES.map((o) => ({ value: o.value, label: o.label }))]}
+              selected={callOutcomes}
+              onToggle={toggleIn(setCallOutcomes)}
+              hint="none ticked = any"
+            />
+            {!shortlisted && statuses.length === 0 && slotIds.length === 0 && callOutcomes.length === 0 && (
+              <p className="text-xs text-amber-300">Nothing narrowed down: every applicant in the season will be included.</p>
+            )}
+          </>
+        )}
       </fieldset>
       <ErrorText>{error}</ErrorText>
       <div className="flex gap-2">
-        <button type="submit" disabled={busy || !name.trim() || !templateId} className={primaryButton}>
+        <button type="submit" disabled={busy || !name.trim() || !templateId || (audience === 'removed' && !removedFrom)} className={primaryButton}>
           Prepare and review
         </button>
         <button type="button" onClick={onCancel} className="px-4 py-2 text-sm text-slate-300 hover:text-white bg-slate-800 rounded-xl">
@@ -304,5 +370,28 @@ function NewEmail({ onCancel, onPrepared }) {
         </button>
       </div>
     </form>
+  );
+}
+
+function FilterChips({ label, options, selected, onToggle, hint }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={label}>
+      <span className="text-xs text-slate-400 w-20">{label}</span>
+      {options.map((o) => {
+        const on = selected.includes(o.value);
+        return (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onToggle(o.value)}
+            className={`px-2 py-1 rounded-lg border text-xs ${on ? 'border-blue-500 bg-blue-500/15 text-white' : 'border-slate-700 text-slate-300 hover:bg-slate-800'}`}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+      {hint && <span className="text-[11px] text-slate-500">{hint}</span>}
+    </div>
   );
 }

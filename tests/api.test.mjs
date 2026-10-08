@@ -494,6 +494,102 @@ check('permission removed again', r.status === 403);
 r = await pr.req(`/api/export.php?type=emails&campaign=${campaignId}`);
 check('PR can download email tracking', r.status === 200);
 
+// --- slots: create, edit, distribute, move ---
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'generate_slots', count: 3, firstStart: '2026-10-10 10:00', minutesPerSlot: 60, gapMinutes: 0, venue: 'D0201' } });
+check('generate 3 slots', r.status === 200 && r.json.created === 3, r.text);
+r = await pr.req('/api/pr.php');
+let slots = r.json.slots;
+check('slots are back to back', slots.length === 3 && slots[0].label === 'Slot 1' && slots[1].startsAt === '2026-10-10 11:00:00' && slots[2].endsAt === '2026-10-10 13:00:00', JSON.stringify(slots));
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'save_slot', id: slots[2].id, label: 'Slot 3 (late)', startsAt: '2026-10-10 12:00', endsAt: '2026-10-10 11:00', venue: 'D0202' } });
+check('slot must end after it starts', r.status === 422);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'save_slot', id: slots[2].id, label: 'Slot 3', startsAt: '2026-10-10 12:00', endsAt: '2026-10-10 13:00', venue: 'D0202' } });
+check('edit a slot', r.status === 200);
+
+const everyone = (await pr.req('/api/pr.php')).json.applicants.map((a) => a.studentId);
+const seven = everyone.slice(0, 7);
+const sevenShuffled = [...seven].reverse();
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'distribute', studentIds: sevenShuffled, slotIds: slots.map((s) => s.id), mode: 'equal', dryRun: true } });
+check('equal split 7 into 3 is 3/2/2', r.json.plan.map((p) => p.studentIds.length).join() === '3,2,2', JSON.stringify(r.json.plan));
+check('split follows student ID order', r.json.plan.flatMap((p) => p.studentIds).join() === [...seven].sort().join());
+r = await pr.req('/api/pr.php');
+check('dry run assigns nobody', r.json.applicants.every((a) => a.slotId === null));
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'distribute', studentIds: seven, slotIds: slots.map((s) => s.id), mode: 'equal' } });
+r = await pr.req('/api/pr.php');
+const slotOfA = (id) => r.json.applicants.find((a) => a.studentId === id).slotId;
+check('distribute applied', slotOfA([...seven].sort()[0]) === slots[0].id && slotOfA([...seven].sort()[6]) === slots[2].id);
+check('slot counts', r.json.slots.map((s) => s.assigned).join() === '3,2,2');
+await pr.req('/api/pr.php', { method: 'POST', body: { action: 'save_slot', id: slots[0].id, label: 'Slot 1', startsAt: '2026-10-10 10:00', endsAt: '2026-10-10 11:00', venue: 'D0201', capacity: 2 } });
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'distribute', studentIds: seven.slice(0, 5), slotIds: [slots[0].id, slots[1].id], mode: 'fill_capacity', dryRun: true } });
+check('fill capacity: 2 then the rest', r.json.plan.map((p) => p.studentIds.length).join() === '2,3', JSON.stringify(r.json.plan));
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'assign', studentIds: [a0], slotId: slots[1].id } });
+check('move one applicant to another slot', r.status === 200);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'assign', studentIds: [everyone[6]], slotId: null } });
+r = await pr.req('/api/pr.php');
+check('assign and unassign', r.json.applicants.find((a) => a.studentId === a0).slotId === slots[1].id && r.json.applicants.find((a) => a.studentId === everyone[6]).slotId === null);
+r = await board.req('/api/pr.php', { method: 'POST', body: { action: 'assign', studentIds: [a0], slotId: null } });
+check('board cannot change slots', r.status === 403);
+
+// --- board view: only the shortlist, with slot and phone confirmation ---
+r = await board.req('/api/applicants.php');
+check('board sees only shortlisted once a shortlist exists', r.json.shortlistActive === true && r.json.applicants.map((a) => a.id).sort().join() === [a0, a1].sort().join(), JSON.stringify(r.json.applicants.map((a) => a.id)));
+const boardA0 = r.json.applicants.find((a) => a.id === a0);
+check('board sees slot and phone confirmation', boardA0.slot?.label === 'Slot 2' && boardA0.slot.venue === 'D0201' && boardA0.phoneConfirmed === true, JSON.stringify(boardA0.slot));
+
+// --- slot placeholders in emails ---
+r = await pr.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'preview', subject: 'x', body: '{{Slot}} | {{Slot Time}} | {{Slot Date}} | {{Venue}}', studentId: a0 } });
+check('placeholders come from the portal slot', r.json.body === 'Slot 2 | 10 Oct 2026, 11:00 AM – 12:00 PM | Saturday, 10 October 2026 | D0201', r.json.body);
+const noSlot = everyone[6];
+r = await pr.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'preview', subject: 'x', body: '{{Slot}} at {{Venue}}', studentId: noSlot } });
+check('without a portal slot, the CSV columns are used', r.json.body.includes('10 Oct') && r.json.body.includes('Room D02') && r.json.empty.length === 0, r.text);
+r = await pr.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'preview', subject: 'x', body: '{{Slot Time}}', studentId: noSlot } });
+check('slot time without a slot is flagged empty', r.json.empty.includes('Slot Time'));
+
+// --- email recipient filters ---
+r = await pr.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'prepare', name: 'Slot 2 only', templateId, shortlisted: true, slotIds: [slots[1].id] } });
+check('filter by shortlist and slot', r.status === 200 && r.json.drafts.map((d) => d.studentId).join() === a0, JSON.stringify(r.json.drafts));
+await pr.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'discard_drafts', campaignId: r.json.campaignId } });
+r = await pr.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'prepare', name: 'Not called', templateId, callOutcomes: ['none'] } });
+check('filter by never called', r.status === 200 && r.json.drafts.every((d) => ![a0, a1, '24-59999-9'].includes(d.studentId)) && r.json.drafts.length > 0, JSON.stringify(r.json.drafts.map((d) => d.studentId)));
+await pr.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'discard_drafts', campaignId: r.json.campaignId } });
+
+// --- importing a sheet PR already prepared ---
+r = await admin.req('/api/seasons.php', { method: 'POST', body: { action: 'create', name: 'PR sheet import' } });
+const importSeason = r.json.id;
+r = await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId: importSeason, fileName: 'pr-sorted.csv', applicants, shortlistAll: true, slotsFromColumns: true, dryRun: true } });
+check('import preview: shortlist + slots from columns', r.json.shortlisted === uploadedCount && r.json.slotsCreated === 7 && r.json.slotAssigned === uploadedCount, JSON.stringify(r.json));
+r = await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId: importSeason, fileName: 'pr-sorted.csv', applicants, shortlistAll: true, slotsFromColumns: true } });
+r = await admin.req(`/api/applicants.php?season=${importSeason}`);
+const imported = r.json.applicants.find((a) => a.id === applicants[0].id);
+check('imported applicants are shortlisted with their slot', r.json.shortlistActive && r.json.applicants.length === uploadedCount && imported.slot?.label === applicants[0]._raw.Slot && imported.slot.venue === 'Room D0201', JSON.stringify(imported.slot));
+check('slot time read from the sheet', imported.slot.startsAt?.endsWith('10:00:00'), JSON.stringify(imported.slot));
+r = await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId: importSeason, fileName: 'pr-sorted.csv', applicants, slotsFromColumns: true, dryRun: true } });
+check('re-import reuses existing slots', r.json.slotsCreated === 0);
+
+// --- removed applicants: warning, list, lookup, cancellation, restore ---
+const keep = applicants.filter((a) => a.id !== a0);
+r = await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'without-a0.csv', applicants: keep, mode: 'replace', dryRun: true } });
+const warned = r.json.removedEmailed.find((x) => x.studentId === a0);
+check('removing an emailed applicant is warned about', r.json.removed === 3 && warned && warned.emails.includes('Viva slot'), JSON.stringify(r.json.removedEmailed));
+await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'without-a0.csv', applicants: keep, mode: 'replace' } });
+r = await admin.req(`/api/applicants.php?view=removed&season=${seasonId}`);
+check('removed list shows who and what they were sent', r.json.removed.length === 3 && r.json.removed.find((x) => x.studentId === a0).emails.includes('Viva slot') && r.json.removed[0].removedAt);
+r = await board.req(`/api/applicants.php?lookup=${a0}`);
+check('board lookup tells a removed applicant apart', r.json.removedMatch?.studentId === a0 && !r.json.applicants.some((a) => a.id === a0));
+r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'prepare', name: 'Viva cancelled', templateId, removedReceived: campaignId } });
+check('cancellation email drafts only removed people who got the email', r.status === 200 && r.json.drafts.map((d) => d.studentId).sort().join() === [a0, '24-58888-8', '24-59999-9'].sort().join(), JSON.stringify(r.json.drafts));
+runWorker();
+r = await admin.req(`/api/email-campaigns.php?view=detail&id=${r.json.campaignId}`);
+check('removal never sends anything by itself', r.json.messages.every((m) => m.status === 'draft'));
+await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'discard_drafts', campaignId: r.json.campaign.id } });
+r = await board.req('/api/evaluations.php', { method: 'POST', body: { studentId: a0, status: 'rejected' } });
+check('removed applicant cannot be evaluated', r.status === 404);
+r = await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, action: 'restore', studentIds: [a0, '24-59999-9', '24-58888-8'] } });
+check('restore removed applicants', r.json.restored === 3);
+r = await board.req('/api/evaluations.php');
+check('restored applicant keeps evaluation and note', r.json.evaluations[a0].status === 'selected' && r.json.evaluations[a0].note.includes('Good communicator'));
+r = await pr.req('/api/applicants.php?view=removed&season=' + seasonId);
+check('PR cannot see removed list', r.status === 403);
+
 // --- rate limiting is per username ---
 const attacker = new Client();
 for (let i = 0; i < 5; i++) await attacker.login('board1', 'wrong');

@@ -37,7 +37,13 @@ const ACTION_LABELS = {
   email_export: 'Email tracking exported',
   shortlist_add: 'Shortlisted',
   shortlist_remove: 'Removed from shortlist',
-  call: 'Phone call logged'
+  call: 'Phone call logged',
+  slot_create: 'Slot created',
+  slot_update: 'Slot edited',
+  slot_delete: 'Slot deleted',
+  slot_assign: 'Moved to slot',
+  slot_distribute: 'Divided into slots',
+  applicants_restore: 'Applicants restored'
 };
 
 const actionLabel = (action) => ACTION_LABELS[action] || action.replace(/_/g, ' ');

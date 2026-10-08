@@ -54,6 +54,9 @@ export const api = {
 
   applicants: (seasonId) => request(`applicants.php${seasonId ? `?season=${seasonId}` : ''}`),
   uploadApplicants: (payload) => request('applicants.php', { method: 'POST', body: payload }),
+  lookupApplicant: (studentId) => request(`applicants.php?lookup=${encodeURIComponent(studentId)}`),
+  removedApplicants: (seasonId) => request(`applicants.php?view=removed&season=${seasonId}`),
+  restoreApplicants: (seasonId, studentIds) => request('applicants.php', { method: 'POST', body: { seasonId, action: 'restore', studentIds } }),
 
   evaluations: (signal) => request('evaluations.php', { signal }),
   saveEvaluation: (studentId, changes) =>
