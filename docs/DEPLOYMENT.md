@@ -48,7 +48,7 @@ Pull requests run only the test job. You can also start a run by hand from the A
 - [ ] **Optional: an approval gate.** Settings → Environments → `production` → *Required reviewers*. With this on, every deploy waits for a click.
 - [ ] **First super admin.** Run this over SSH; it prompts for the password:
   ```bash
-  ssh -t host php ~/public_html/recportal/private/create-admin.php <username> "Your Name"
+  ssh -t host php ~/public_html/recportal/private/create-admin.php <username> Your Name
   ```
   The same command resets the password of an existing account, for example if someone gets locked out. Board accounts are created in the web Admin panel.
 

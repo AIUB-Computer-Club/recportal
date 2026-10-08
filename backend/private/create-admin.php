@@ -1,6 +1,8 @@
 <?php
 // Creates a super admin, or resets an existing account's password and makes it super admin.
-// Usage (over SSH):  php private/create-admin.php <username> ["Display Name"]
+// Usage (over SSH):  php private/create-admin.php <username> [Display Name]
+// Everything after the username is the display name, so quoting is optional
+// (ssh strips quotes anyway: ssh -t host php .../create-admin.php admin Admin User).
 // The password is read from the terminal (or stdin when piped).
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
@@ -9,7 +11,7 @@ if (PHP_SAPI !== 'cli') {
 require __DIR__ . '/bootstrap.php';
 
 $username = isset($argv[1]) ? trim($argv[1]) : '';
-$displayName = isset($argv[2]) ? trim($argv[2]) : '';
+$displayName = mb_substr(trim(implode(' ', array_slice($argv, 2))), 0, 100);
 if (!preg_match('/^[A-Za-z0-9_.-]{3,64}$/', $username)) {
     fwrite(STDERR, "Usage: php create-admin.php <username> [\"Display Name\"]\n(username: 3-64 chars, letters/digits/_ . -)\n");
     exit(1);
@@ -35,6 +37,9 @@ $id = $existing->fetchColumn();
 
 if ($id) {
     $pdo->prepare("UPDATE users SET password_hash = ?, role = 'super_admin', active = 1 WHERE id = ?")->execute(array($hash, $id));
+    if ($displayName !== '') {
+        $pdo->prepare('UPDATE users SET display_name = ? WHERE id = ?')->execute(array($displayName, $id));
+    }
     audit(null, null, null, 'cli_reset_admin', null, $username);
     echo "Updated '$username': new password, super admin, active.\n";
 } else {
