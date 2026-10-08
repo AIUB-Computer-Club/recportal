@@ -1,43 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  CalendarPlus,
-  CheckCircle2,
-  Download,
-  FileSpreadsheet,
-  KeyRound,
-  Loader2,
-  Power,
-  Upload,
-  UserPlus,
-  X,
-  AlertCircle
-} from 'lucide-react';
-import { api } from '../api';
-import { parseApplicantsCsv } from '../utils/csvParser';
+import { CalendarPlus, CheckCircle2, Download, FileSpreadsheet, Loader2, Power, Trash2, Upload, X } from 'lucide-react';
+import { api } from '../../api';
+import { parseApplicantsCsv } from '../../utils/csvParser';
+import { card, input, smallButton, primaryButton, formatDate } from './ui';
+import ErrorText from './ErrorText';
 
-const card = 'bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4';
-const input = 'bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm outline-none focus:border-blue-500';
-const smallButton =
-  'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors disabled:opacity-40 disabled:pointer-events-none';
-const primaryButton =
-  'inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold rounded-xl text-sm';
-
-function ErrorText({ children }) {
-  if (!children) return null;
-  return (
-    <p role="alert" className="flex items-start gap-2 text-xs text-rose-400">
-      <AlertCircle className="w-4 h-4 flex-shrink-0" /> {children}
-    </p>
-  );
-}
-
-function formatDate(value) {
-  if (!value) return '—';
-  const date = new Date(String(value).replace(' ', 'T'));
-  return isNaN(date) ? value : date.toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
-
-export default function AdminPanel({ currentUser }) {
+export default function SeasonsTab() {
   const [seasons, setSeasons] = useState([]);
   const [error, setError] = useState('');
   const [uploadSeason, setUploadSeason] = useState(null);
@@ -57,27 +25,16 @@ export default function AdminPanel({ currentUser }) {
   }, [loadSeasons]);
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-white">Admin panel</h1>
-        <p className="text-sm text-slate-400">
-          Board members only see the <strong className="text-slate-200">active</strong> season. Upload a new CSV any time to update a season — evaluations are kept.
-        </p>
-      </div>
-
-      <SeasonsSection seasons={seasons} error={error} onChanged={loadSeasons} onUpload={setUploadSeason} />
-
+    <div className="space-y-6">
+      <SeasonsSection
+        seasons={seasons}
+        error={error}
+        onChanged={loadSeasons}
+        onUpload={setUploadSeason}
+      />
       {uploadSeason && (
-        <UploadSection
-          season={uploadSeason}
-          onClose={() => setUploadSeason(null)}
-          onUploaded={() => {
-            loadSeasons();
-          }}
-        />
+        <UploadSection season={uploadSeason} onClose={() => setUploadSeason(null)} onUploaded={loadSeasons} />
       )}
-
-      <UsersSection currentUser={currentUser} />
     </div>
   );
 }
@@ -86,6 +43,8 @@ function SeasonsSection({ seasons, error, onChanged, onUpload }) {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [deleting, setDeleting] = useState(null); // season being deleted
+  const [confirmName, setConfirmName] = useState('');
 
   const run = async (body, confirmMessage) => {
     if (confirmMessage && !window.confirm(confirmMessage)) return;
@@ -171,13 +130,25 @@ function SeasonsSection({ seasons, error, onChanged, onUpload }) {
                           <Power className="w-3.5 h-3.5" /> Deactivate
                         </button>
                       ) : (
-                        <button
-                          disabled={busy}
-                          onClick={() => run({ action: 'activate', id: s.id }, `Make ${s.name} the active season for all boards?`)}
-                          className={`${smallButton} border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10`}
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Activate
-                        </button>
+                        <>
+                          <button
+                            disabled={busy}
+                            onClick={() => run({ action: 'activate', id: s.id }, `Make ${s.name} the active season for all boards?`)}
+                            className={`${smallButton} border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Activate
+                          </button>
+                          <button
+                            disabled={busy}
+                            onClick={() => {
+                              setDeleting(s);
+                              setConfirmName('');
+                            }}
+                            className={`${smallButton} border-rose-500/30 text-rose-300 hover:bg-rose-500/10`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Delete
+                          </button>
+                        </>
                       )}
                     </div>
                   </td>
@@ -186,6 +157,44 @@ function SeasonsSection({ seasons, error, onChanged, onUpload }) {
             </tbody>
           </table>
         </div>
+      )}
+
+      {deleting && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await run({ action: 'delete', id: deleting.id, confirmName })) setDeleting(null);
+          }}
+          className="rounded-xl border border-rose-500/40 bg-rose-500/5 p-4 space-y-3"
+        >
+          <p className="text-sm text-rose-200">
+            Permanently delete <strong>{deleting.name}</strong>? This removes its {deleting.applicantCount} applicants, all their
+            evaluations and notes. It cannot be undone — export first if you need the data.
+          </p>
+          <label htmlFor="confirm-season-name" className="block text-xs text-slate-300">
+            Type <span className="font-mono text-white">{deleting.name}</span> to confirm
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <input
+              id="confirm-season-name"
+              autoFocus
+              autoComplete="off"
+              value={confirmName}
+              onChange={(e) => setConfirmName(e.target.value)}
+              className={input}
+            />
+            <button
+              type="submit"
+              disabled={busy || confirmName !== deleting.name}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white font-semibold rounded-xl text-sm"
+            >
+              <Trash2 className="w-4 h-4" /> Delete season
+            </button>
+            <button type="button" onClick={() => setDeleting(null)} className="px-4 py-2 text-sm text-slate-300 hover:text-white bg-slate-800 rounded-xl">
+              Cancel
+            </button>
+          </div>
+        </form>
       )}
     </section>
   );
@@ -322,116 +331,6 @@ function UploadSection({ season, onClose, onUploaded }) {
           )}
         </div>
       )}
-    </section>
-  );
-}
-
-function UsersSection({ currentUser }) {
-  const [users, setUsers] = useState([]);
-  const [form, setForm] = useState({ username: '', displayName: '', password: '', role: 'board' });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
-
-  const load = useCallback(async () => {
-    try {
-      setUsers((await api.users()).users);
-    } catch (err) {
-      setError(err.message);
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  const run = async (body, successMessage) => {
-    setBusy(true);
-    setError('');
-    setMessage('');
-    try {
-      await api.userAction(body);
-      setMessage(successMessage);
-      await load();
-      return true;
-    } catch (err) {
-      setError(err.message);
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCreate = async (e) => {
-    e.preventDefault();
-    if (await run({ action: 'create', ...form }, `Account "${form.username}" created.`)) {
-      setForm({ username: '', displayName: '', password: '', role: 'board' });
-    }
-  };
-
-  const handleReset = (u) => {
-    const password = window.prompt(`New password for ${u.username} (min 8 characters):`);
-    if (password) run({ action: 'reset_password', id: u.id, password }, `Password for "${u.username}" changed.`);
-  };
-
-  return (
-    <section className={card}>
-      <h2 className="text-lg font-semibold text-white">Accounts</h2>
-      <p className="text-xs text-slate-400">Create one account per viva board so you can see who evaluated whom.</p>
-
-      <form onSubmit={handleCreate} className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-        <input required placeholder="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className={input} autoComplete="off" />
-        <input placeholder="Display name (e.g. Board 1)" value={form.displayName} onChange={(e) => setForm({ ...form, displayName: e.target.value })} className={input} />
-        <input required type="password" minLength={8} placeholder="Password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className={input} autoComplete="new-password" />
-        <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className={input}>
-          <option value="board">Board member</option>
-          <option value="super_admin">Super admin</option>
-        </select>
-        <button type="submit" disabled={busy} className={`${primaryButton} justify-center`}>
-          <UserPlus className="w-4 h-4" /> Add
-        </button>
-      </form>
-
-      <ErrorText>{error}</ErrorText>
-      {message && <p className="text-xs text-emerald-400">{message}</p>}
-
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="text-left text-xs uppercase tracking-wider text-slate-500">
-            <tr>
-              <th className="py-2 pr-3">Username</th>
-              <th className="py-2 pr-3">Display name</th>
-              <th className="py-2 pr-3">Role</th>
-              <th className="py-2 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800">
-            {users.map((u) => (
-              <tr key={u.id} className={u.active ? '' : 'opacity-50'}>
-                <td className="py-2.5 pr-3 font-mono">{u.username}</td>
-                <td className="py-2.5 pr-3">{u.displayName}</td>
-                <td className="py-2.5 pr-3 text-xs">{u.role === 'super_admin' ? 'Super admin' : 'Board'}{!u.active && ' · disabled'}</td>
-                <td className="py-2.5">
-                  <div className="flex justify-end gap-1.5">
-                    <button disabled={busy} onClick={() => handleReset(u)} className={`${smallButton} border-slate-700 text-slate-300 hover:bg-slate-800`}>
-                      <KeyRound className="w-3.5 h-3.5" /> Reset password
-                    </button>
-                    {u.id !== currentUser.id && (
-                      <button
-                        disabled={busy}
-                        onClick={() => run({ action: 'set_active', id: u.id, active: !u.active }, `"${u.username}" ${u.active ? 'disabled' : 'enabled'}.`)}
-                        className={`${smallButton} ${u.active ? 'border-rose-500/30 text-rose-300 hover:bg-rose-500/10' : 'border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10'}`}
-                      >
-                        <Power className="w-3.5 h-3.5" /> {u.active ? 'Disable' : 'Enable'}
-                      </button>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
     </section>
   );
 }

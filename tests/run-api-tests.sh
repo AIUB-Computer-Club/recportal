@@ -20,8 +20,10 @@ export ADMIN_PASSWORD="${ADMIN_PASSWORD:-SuperSecret123}"
 
 WORK="$(mktemp -d)"
 SERVER_PID=""
+SHORT_PID=""
 cleanup() {
   [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
+  [ -n "$SHORT_PID" ] && kill "$SHORT_PID" 2>/dev/null || true
   "$MYSQL" -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -e "DROP DATABASE IF EXISTS \`$DB_NAME\`" || true
   rm -rf "$WORK"
 }
@@ -41,6 +43,8 @@ define('DB_HOST', '$DB_HOST;port=$DB_PORT');
 define('DB_NAME', '$DB_NAME');
 define('DB_USER', '$DB_USER');
 define('DB_PASSWORD', '${DB_PASSWORD:-}');
+// The second test server sets TEST_SESSION_IDLE to check session expiry quickly.
+if (getenv('TEST_SESSION_IDLE')) define('SESSION_IDLE_SECONDS', (int) getenv('TEST_SESSION_IDLE'));
 EOF
 
 echo "==> Migrations (twice, to check they are idempotent)"
@@ -53,14 +57,19 @@ printf '%s\n' "$ADMIN_PASSWORD" | "$PHP" "$WORK/private/create-admin.php" admin 
 echo "==> PHP server on :$PORT"
 "$PHP" -d display_errors=0 -d log_errors=1 -d error_log="$WORK/php-errors.log" -S "127.0.0.1:$PORT" -t "$WORK/public" > "$WORK/server.log" 2>&1 &
 SERVER_PID=$!
-for _ in $(seq 1 30); do
-  curl -s -o /dev/null "http://127.0.0.1:$PORT/api/auth.php?action=me" && break
-  sleep 0.5
+SHORT_PORT=$((PORT + 1))
+TEST_SESSION_IDLE=2 "$PHP" -d display_errors=0 -d log_errors=1 -d error_log="$WORK/php-errors.log" -S "127.0.0.1:$SHORT_PORT" -t "$WORK/public" > "$WORK/server-short.log" 2>&1 &
+SHORT_PID=$!
+for p in "$PORT" "$SHORT_PORT"; do
+  for _ in $(seq 1 30); do
+    curl -s -o /dev/null "http://127.0.0.1:$p/api/auth.php?action=me" && break
+    sleep 0.5
+  done
 done
 
 echo "==> Tests"
 status=0
-API_BASE="http://127.0.0.1:$PORT" node "$ROOT/tests/api.test.mjs" || status=$?
+API_BASE="http://127.0.0.1:$PORT" SHORT_SESSION_BASE="http://127.0.0.1:$SHORT_PORT" node "$ROOT/tests/api.test.mjs" || status=$?
 
 if [ -s "$WORK/php-errors.log" ]; then
   echo "==> PHP error log"

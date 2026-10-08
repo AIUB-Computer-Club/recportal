@@ -10,6 +10,19 @@ const JSON_FLAGS = JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
 const APP_TIMEZONE = 'Asia/Dhaka';
 date_default_timezone_set(APP_TIMEZONE);
 
+// Optional overrides live in config.php; these are the defaults.
+if (!defined('SESSION_IDLE_SECONDS')) define('SESSION_IDLE_SECONDS', 12 * 3600);
+// Runtime data (sessions, mail logs, locks) sits next to private/, which every deploy replaces.
+if (!defined('APP_DATA_DIR')) define('APP_DATA_DIR', dirname(__DIR__) . '/data');
+
+function data_dir($sub = '') {
+    $dir = APP_DATA_DIR . ($sub !== '' ? '/' . $sub : '');
+    if (!is_dir($dir)) mkdir($dir, 0700, true);
+    return $dir;
+}
+
+$sessionExpired = false;
+
 // Command-line tools (migrate.php, create-admin.php) reuse db() without HTTP setup.
 if (PHP_SAPI !== 'cli') {
     header('Content-Type: application/json; charset=utf-8');
@@ -29,6 +42,12 @@ if (PHP_SAPI !== 'cli') {
         exit;
     });
 
+    // Own session folder + lifetime: the server's shared session cleaner would otherwise
+    // delete sessions after ~24 idle minutes and log boards out mid-viva.
+    ini_set('session.gc_maxlifetime', (string) SESSION_IDLE_SECONDS);
+    ini_set('session.gc_probability', '1');
+    ini_set('session.gc_divisor', '100');
+    session_save_path(data_dir('sessions'));
     session_name('aiubcc_recruit');
     session_set_cookie_params(array(
         'lifetime' => 0,
@@ -38,6 +57,17 @@ if (PHP_SAPI !== 'cli') {
         'samesite' => 'Lax',
     ));
     session_start();
+
+    if (!empty($_SESSION['user_id'])) {
+        $lastSeen = isset($_SESSION['last_seen']) ? (int) $_SESSION['last_seen'] : time();
+        if (time() - $lastSeen > SESSION_IDLE_SECONDS) {
+            $_SESSION = array();
+            session_regenerate_id(true);
+            $sessionExpired = true;
+        } else {
+            $_SESSION['last_seen'] = time();
+        }
+    }
 }
 
 function db() {
@@ -104,9 +134,15 @@ function current_user() {
     return $user;
 }
 
+function fail_unauthenticated() {
+    global $sessionExpired;
+    if ($sessionExpired) fail(401, 'Your session expired. Please sign in again.', array('reason' => 'expired'));
+    fail(401, 'Not signed in');
+}
+
 function require_user($role = null) {
     $user = current_user();
-    if (!$user) fail(401, 'Not signed in');
+    if (!$user) fail_unauthenticated();
     if ($role !== null && $user['role'] !== $role) fail(403, 'Not allowed');
     if ($_SERVER['REQUEST_METHOD'] !== 'GET') require_csrf();
     return $user;

@@ -9,7 +9,7 @@ $action = isset($_GET['action']) ? $_GET['action'] : '';
 if ($action === 'me') {
     require_method('GET');
     $user = current_user();
-    if (!$user) fail(401, 'Not signed in');
+    if (!$user) fail_unauthenticated();
     json_out(array(
         'user' => public_user($user),
         'csrfToken' => csrf_token(),
@@ -45,6 +45,7 @@ if ($action === 'login') {
     $pdo->prepare('DELETE FROM login_attempts WHERE ip = ? AND username = ?')->execute(array(client_ip(), $username));
     session_regenerate_id(true);
     $_SESSION['user_id'] = (int) $user['id'];
+    $_SESSION['last_seen'] = time();
     $_SESSION['csrf'] = bin2hex(random_bytes(32));
     audit((int) $user['id'], null, null, 'login');
 

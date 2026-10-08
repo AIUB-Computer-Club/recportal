@@ -41,7 +41,7 @@ async function request(path, { method = 'GET', body, signal } = {}) {
   }
 
   if (!res.ok) {
-    if (res.status === 401 && !path.startsWith('auth.php')) onUnauthorized();
+    if (res.status === 401 && !path.startsWith('auth.php')) onUnauthorized(data?.reason);
     throw new ApiError(data?.error || `Request failed (${res.status})`, res.status, data);
   }
   return data;
@@ -62,6 +62,11 @@ export const api = {
   seasons: () => request('seasons.php'),
   seasonAction: (body) => request('seasons.php', { method: 'POST', body }),
   exportUrl: (seasonId) => `/api/export.php?season=${seasonId}`,
+
+  audit: (filters = {}) => {
+    const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== '' && v !== undefined && v !== null)).toString();
+    return request(`audit.php${query ? `?${query}` : ''}`);
+  },
 
   users: () => request('users.php'),
   userAction: (body) => request('users.php', { method: 'POST', body })

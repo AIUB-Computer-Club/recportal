@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { LockKeyhole, LogIn, Loader2 } from 'lucide-react';
 import { BRAND_LOGO, BRAND_NAME } from '../config';
 
-export default function LoginScreen({ onLogin }) {
+export default function LoginScreen({ onLogin, notice }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -43,6 +43,7 @@ export default function LoginScreen({ onLogin }) {
           </label>
         </div>
 
+        {notice && !error && <p role="status" className="text-sm text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2">{notice}</p>}
         {error && <p role="alert" className="text-sm text-rose-400">{error}</p>}
         <button type="submit" disabled={isSubmitting} className="w-full inline-flex justify-center items-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 rounded-xl px-4 py-2.5 font-semibold transition-colors">
           {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <LogIn className="w-4 h-4" />}

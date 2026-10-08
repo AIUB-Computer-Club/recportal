@@ -25,6 +25,7 @@ Pull requests run only the test job. You can also start a run by hand from the A
   public/      web root of recportal.aiubcc.org — refuses any other hostname
   private/     bootstrap.php, migrate.php, create-admin.php, migrations/, config.php   (deny all)
   backups/     public.prev/ + private.prev/ from the previous deploy                   (deny all)
+  data/        sessions (12 h idle limit), runtime files — kept across deploys         (deny all)
 ```
 
 - Database: `<db_name>`, user `<db_user>`. The credentials exist only in `private/config.php` on the server.

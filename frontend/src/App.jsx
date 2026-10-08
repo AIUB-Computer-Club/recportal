@@ -4,7 +4,7 @@ import Navbar from './components/Navbar';
 import ApplicantCard from './components/ApplicantCard';
 import ApplicantListDrawer from './components/ApplicantListDrawer';
 import LoginScreen from './components/LoginScreen';
-import AdminPanel from './components/AdminPanel';
+import AdminPanel from './components/admin/AdminPanel';
 import { api, setCsrfToken, setUnauthorizedHandler } from './api';
 
 const POLL_INTERVAL_MS = 10000;
@@ -22,7 +22,7 @@ function EmptyState({ icon: Icon, title, children }) {
 }
 
 export default function App() {
-  const [session, setSession] = useState({ status: 'loading', user: null });
+  const [session, setSession] = useState({ status: 'loading', user: null, notice: '' });
   const [view, setView] = useState('dashboard');
 
   const [season, setSeason] = useState(null);
@@ -53,22 +53,25 @@ export default function App() {
     setEvaluations({});
   };
 
-  const handleSignedOut = useCallback(() => {
+  const handleSignedOut = useCallback((reason) => {
     setCsrfToken('');
-    setSession({ status: 'out', user: null });
+    setSession({ status: 'out', user: null, notice: reason === 'expired' ? 'Your session expired. Please sign in again.' : '' });
     setView('dashboard');
     resetData();
   }, []);
 
   const handleSession = (data) => {
     setCsrfToken(data.csrfToken);
-    setSession({ status: 'in', user: data.user });
+    setSession({ status: 'in', user: data.user, notice: '' });
   };
 
   // Restore an existing session on page load.
   useEffect(() => {
     setUnauthorizedHandler(handleSignedOut);
-    api.me().then(handleSession).catch(() => setSession({ status: 'out', user: null }));
+    api
+      .me()
+      .then(handleSession)
+      .catch((err) => handleSignedOut(err.data?.reason));
   }, [handleSignedOut]);
 
   const loadApplicants = useCallback(async () => {
@@ -151,7 +154,7 @@ export default function App() {
     } catch {
       // Session may already be gone; sign out locally regardless.
     }
-    handleSignedOut();
+    handleSignedOut('logout');
   };
 
   const applyServerEvaluation = (studentId, evaluation) => {
@@ -202,7 +205,7 @@ export default function App() {
       </div>
     );
   }
-  if (!isSignedIn) return <LoginScreen onLogin={handleLogin} />;
+  if (!isSignedIn) return <LoginScreen onLogin={handleLogin} notice={session.notice} />;
 
   const statusMap = Object.fromEntries(Object.entries(evaluations).map(([id, e]) => [id, e?.status]));
   const selectedEvaluation = selectedApplicant ? evaluations[selectedApplicant.id] : null;

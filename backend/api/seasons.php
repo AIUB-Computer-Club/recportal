@@ -56,6 +56,19 @@ if ($action === 'activate') {
     json_out(array('success' => true));
 }
 
+if ($action === 'delete') {
+    $season = find_season(isset($body['id']) ? $body['id'] : 0);
+    $active = active_season();
+    if ($active && $active['id'] === $season['id']) fail(409, 'Deactivate this season before deleting it.');
+    $confirmName = isset($body['confirmName']) ? (string) $body['confirmName'] : '';
+    if ($confirmName !== $season['name']) fail(422, 'Type the season name exactly to confirm.');
+
+    // Applicants, evaluations and emails are removed by ON DELETE CASCADE.
+    $pdo->prepare('DELETE FROM seasons WHERE id = ?')->execute(array($season['id']));
+    audit($user['id'], null, null, 'season_delete', $season['name'], null);
+    json_out(array('success' => true));
+}
+
 if ($action === 'deactivate') {
     $pdo->exec('UPDATE seasons SET is_active = 0');
     audit($user['id'], null, null, 'season_deactivate_all');

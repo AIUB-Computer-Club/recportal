@@ -5,6 +5,7 @@
 #   <app_dir>/public/   web root (swapped in one step; cPanel's PHP settings are carried over)
 #   <app_dir>/private/  code + config.php (config.php is never overwritten)
 #   <app_dir>/backups/  previous public/ and private/ for rollback
+#   <app_dir>/data/     sessions, mail logs, locks — kept across deploys
 set -euo pipefail
 
 BUNDLE="$1"
@@ -22,7 +23,7 @@ if [ ! -f "$STAGE/public/index.html" ] || [ ! -f "$STAGE/private/bootstrap.php" 
   exit 1
 fi
 
-mkdir -p "$APP_DIR/public" "$APP_DIR/private" "$APP_DIR/backups"
+mkdir -p "$APP_DIR/public" "$APP_DIR/private" "$APP_DIR/backups" "$APP_DIR/data"
 if [ ! -f "$APP_DIR/private/config.php" ]; then
   echo "!! Missing $APP_DIR/private/config.php — create it first (docs/DEPLOYMENT.md)" >&2
   exit 1
@@ -51,6 +52,8 @@ chmod 700 "$APP_DIR/private"
 chmod 600 "$APP_DIR/private/config.php"
 cp "$STAGE/app.htaccess" "$APP_DIR/.htaccess"
 cp "$STAGE/private/.htaccess" "$APP_DIR/backups/.htaccess"
+cp "$STAGE/private/.htaccess" "$APP_DIR/data/.htaccess"
+chmod 700 "$APP_DIR/data"
 
 echo "==> Running database migrations"
 php "$APP_DIR/private/migrate.php" || rollback "Migration failed"

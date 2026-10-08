@@ -62,6 +62,32 @@ if ($action === 'reset_password') {
     json_out(array('success' => true));
 }
 
+if ($action === 'update') {
+    $target = target_user(isset($body['id']) ? $body['id'] : 0);
+    $changes = array();
+
+    if (array_key_exists('displayName', $body)) {
+        $displayName = trim((string) $body['displayName']);
+        if ($displayName === '' || mb_strlen($displayName) > 100) fail(422, 'Display name must be 1-100 characters.');
+        $pdo->prepare('UPDATE users SET display_name = ? WHERE id = ?')->execute(array($displayName, $target['id']));
+        $changes[] = 'name: ' . $displayName;
+    }
+
+    if (array_key_exists('role', $body)) {
+        $role = $body['role'];
+        if ($role !== 'super_admin' && $role !== 'board') fail(422, 'Invalid role.');
+        // You are always an active super admin, so blocking self-demotion also
+        // guarantees at least one super admin remains.
+        if ((int) $target['id'] === $user['id'] && $role !== 'super_admin') fail(422, 'You cannot remove your own super admin role.');
+        $pdo->prepare('UPDATE users SET role = ? WHERE id = ?')->execute(array($role, $target['id']));
+        $changes[] = 'role: ' . $role;
+    }
+
+    if (!$changes) fail(422, 'Nothing to update.');
+    audit($user['id'], null, null, 'user_update', $target['username'], implode(', ', $changes));
+    json_out(array('success' => true));
+}
+
 if ($action === 'set_active') {
     $target = target_user(isset($body['id']) ? $body['id'] : 0);
     if ((int) $target['id'] === $user['id']) fail(422, 'You cannot deactivate your own account.');

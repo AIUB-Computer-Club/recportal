@@ -7,7 +7,9 @@ import { parseApplicantsCsv } from '../frontend/src/utils/csvParser.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const BASE = process.env.API_BASE || 'http://127.0.0.1:8000';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || ADMIN_PASSWORD;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'SuperSecret123';
+const SHORT_SESSION_BASE = process.env.SHORT_SESSION_BASE || '';
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const csvText = readFileSync(join(here, 'fixtures', 'applicants.csv'), 'utf8');
 
 let failures = 0;
@@ -17,14 +19,14 @@ const check = (name, cond, extra = '') => {
 };
 
 class Client {
-  constructor() { this.cookie = ''; this.csrf = ''; }
+  constructor(base = BASE) { this.base = base; this.cookie = ''; this.csrf = ''; }
   async req(path, { method = 'GET', body, form, csrf = true } = {}) {
     const headers = {};
     if (this.cookie) headers.Cookie = this.cookie;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (form) headers['Content-Type'] = 'application/x-www-form-urlencoded';
     if (method !== 'GET' && csrf && this.csrf) headers['X-CSRF-Token'] = this.csrf;
-    const res = await fetch(BASE + path, {
+    const res = await fetch(this.base + path, {
       method, headers, redirect: 'manual',
       body: form ? new URLSearchParams(form) : body !== undefined ? JSON.stringify(body) : undefined
     });
@@ -200,6 +202,76 @@ check('new password works', r.status === 200);
 const self = (await admin.req('/api/auth.php?action=me')).json.user;
 r = await admin.req('/api/users.php', { method: 'POST', body: { action: 'set_active', id: self.id, active: false } });
 check('cannot disable yourself', r.status === 422);
+
+// --- account editing ---
+r = await admin.req('/api/users.php', { method: 'POST', body: { action: 'update', id: b1.id, displayName: 'Board One' } });
+check('rename account', r.status === 200, r.text);
+r = await admin.req('/api/users.php');
+check('new display name listed', r.json.users.find((u) => u.id === b1.id).displayName === 'Board One');
+r = await admin.req('/api/users.php', { method: 'POST', body: { action: 'update', id: b1.id, displayName: '  ' } });
+check('empty display name rejected', r.status === 422);
+r = await admin.req('/api/users.php', { method: 'POST', body: { action: 'update', id: b1.id, role: 'owner' } });
+check('invalid role rejected', r.status === 422);
+r = await admin.req('/api/users.php', { method: 'POST', body: { action: 'update', id: b1.id, role: 'super_admin' } });
+check('promote board to super admin', r.status === 200);
+await admin.req('/api/users.php', { method: 'POST', body: { action: 'update', id: b1.id, role: 'board' } });
+r = await admin.req('/api/users.php', { method: 'POST', body: { action: 'update', id: self.id, role: 'board' } });
+check('cannot demote yourself', r.status === 422);
+r = await board.req('/api/users.php', { method: 'POST', body: { action: 'update', id: b1.id, displayName: 'Hacked' } });
+check('board cannot edit accounts', r.status === 403);
+
+// --- season deletion ---
+r = await admin.req('/api/seasons.php', { method: 'POST', body: { action: 'create', name: 'Delete Me' } });
+const doomed = r.json.id;
+await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId: doomed, fileName: 'x.csv', applicants: applicants.slice(0, 2) } });
+r = await admin.req('/api/seasons.php', { method: 'POST', body: { action: 'delete', id: doomed, confirmName: 'delete me' } });
+check('delete needs exact name', r.status === 422);
+r = await admin.req('/api/seasons.php', { method: 'POST', body: { action: 'delete', id: seasonId, confirmName: 'Fall 26-27' } });
+check('cannot delete active season', r.status === 409);
+r = await admin.req('/api/seasons.php', { method: 'POST', body: { action: 'delete', id: doomed, confirmName: 'Delete Me' } });
+check('delete inactive season', r.status === 200, r.text);
+r = await admin.req(`/api/applicants.php?season=${doomed}`);
+check('deleted season is gone', r.status === 404);
+r = await admin.req('/api/seasons.php');
+check('active season untouched', r.json.seasons.some((s) => s.id === seasonId && s.isActive && s.applicantCount === uploadedCount));
+r = await board.req('/api/seasons.php', { method: 'POST', body: { action: 'delete', id: season2, confirmName: 'Spring 27' } });
+check('board cannot delete seasons', r.status === 403);
+
+// --- activity log ---
+r = await admin.req('/api/audit.php');
+check('audit lists newest first', r.status === 200 && r.json.entries[0].id > r.json.entries[r.json.entries.length - 1].id);
+check('audit records season delete and rename', r.json.entries.some((e) => e.action === 'season_delete' && e.oldValue === 'Delete Me') && r.json.entries.some((e) => e.action === 'user_update' && e.newValue.includes('Board One')));
+check('audit offers action filter list', r.json.actions.includes('status'));
+r = await admin.req('/api/audit.php?action=status');
+check('audit filter by action', r.json.entries.length > 0 && r.json.entries.every((e) => e.action === 'status'));
+r = await admin.req(`/api/audit.php?student=${a0}`);
+check('audit filter by student', r.json.entries.length > 0 && r.json.entries.every((e) => e.studentId === a0));
+const newest = (await admin.req('/api/audit.php')).json.entries[0].id;
+r = await admin.req(`/api/audit.php?before=${newest}`);
+check('audit paging with before', r.json.entries.every((e) => e.id < newest));
+r = await board.req('/api/audit.php');
+check('board cannot read audit', r.status === 403);
+r = await anon.req('/api/audit.php');
+check('anon cannot read audit', r.status === 401);
+
+// --- session idle timeout (second server with a 2-second limit) ---
+if (SHORT_SESSION_BASE) {
+  const shortLived = new Client(SHORT_SESSION_BASE);
+  await shortLived.login('admin', ADMIN_PASSWORD);
+  await sleep(1200);
+  r = await shortLived.req('/api/auth.php?action=me');
+  const firstOk = r.status === 200;
+  await sleep(1200);
+  r = await shortLived.req('/api/auth.php?action=me');
+  check('activity keeps the session alive', firstOk && r.status === 200, r.status);
+  await sleep(3200);
+  r = await shortLived.req('/api/applicants.php');
+  check('idle session expires with a clear message', r.status === 401 && r.json?.reason === 'expired', r.text);
+  r = await shortLived.req('/api/applicants.php');
+  check('expired session stays signed out', r.status === 401);
+} else {
+  console.log('SKIP  session expiry (SHORT_SESSION_BASE not set)');
+}
 
 // --- rate limiting is per username ---
 const attacker = new Client();
