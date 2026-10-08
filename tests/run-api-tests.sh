@@ -83,6 +83,9 @@ status=0
 echo "==> API tests"
 PHP_BIN="$PHP" WORK_DIR="$WORK" API_BASE="http://127.0.0.1:$PORT" SHORT_SESSION_BASE="http://127.0.0.1:$SHORT_PORT" node "$ROOT/tests/api.test.mjs" || status=$?
 
+echo "==> Cleanup command tests"
+bash "$ROOT/tests/cleanup.test.sh" "$PHP" "$MYSQL" "$WORK" "$DB_HOST" "$DB_PORT" "$DB_USER" "$DB_NAME" || status=1
+
 if [ -s "$WORK/php-errors.log" ]; then
   echo "==> PHP error log"
   cat "$WORK/php-errors.log"

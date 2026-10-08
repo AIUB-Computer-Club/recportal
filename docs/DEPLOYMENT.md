@@ -75,6 +75,20 @@ Emails are sent from `noreply@recruitment.aiubcc.org` with PHP `mail()`, which i
   Bounces are then filed into `INBOX.Bounces`, and anything else (replies) into `INBOX.Other`.
 - **Before each real batch,** send a test to a Gmail address and check "Show original" for SPF, DKIM and DMARC: PASS.
 
+## Cleaning up test or old data
+
+Over SSH (`ssh host`, then `cd ~/public_html/recportal`). The command first shows what it would remove, and only goes ahead once you type `DELETE`:
+
+```bash
+php private/cleanup.php                                  # list the options
+php private/cleanup.php --season="Fall 2026-27"          # one season + its applicants, evaluations, slots, calls, emails
+php private/cleanup.php --activity                       # activity log + failed logins (also signs everyone out)
+php private/cleanup.php --accounts --keep=admin1,admin2   # every account except these
+php private/cleanup.php --everything --keep=admin1         # all of the above + templates; only "rion" remains
+```
+
+It always keeps at least one super admin, and it writes one "cleanup" entry to the activity log. Deleting a single season is also possible in Admin → Seasons (type the name to confirm).
+
 ## Manual deploy (fallback)
 
 From the repo root, on a PC with the `aiubcc` SSH alias and Node 22+:
