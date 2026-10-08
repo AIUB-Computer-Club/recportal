@@ -22,15 +22,18 @@ The viva-board dashboard for AIUB Computer Club recruitment. The super admin upl
 
 Rows without a student ID, or with a duplicated ID, are rejected and listed in the preview so you can fix the sheet.
 
+Live: **https://recportal.aiubcc.org**. Every push to `main` is tested and deployed automatically; see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
 ## Repo layout
 
 ```
-frontend/          React app (npm run dev / build inside here)
-backend/api/       Public PHP endpoints → <docroot>/api/
-backend/private/   bootstrap.php + config.php → outside the docroot
-backend/schema.sql Database schema
-scripts/           package.mjs: builds release/ for upload
-docs/DEPLOYMENT.md How to deploy to cPanel
+frontend/                   React app
+backend/api/                Public PHP endpoints
+backend/private/            bootstrap, CLI tools (migrate, create-admin), migrations/
+tests/                      API end-to-end tests + fake fixture CSV
+scripts/                    package.mjs (bundle), deploy.mjs + remote-deploy.sh (deploy)
+.github/workflows/          CI / Deploy pipeline
+docs/DEPLOYMENT.md          Deployment, server layout, rollback, migrations
 ```
 
 ## Commands (repo root, Node 22+)
@@ -39,7 +42,9 @@ docs/DEPLOYMENT.md How to deploy to cPanel
 npm install --prefix frontend   # once
 npm run dev                     # frontend dev server (API proxied to localhost:8000)
 npm run lint
-npm run build                   # → release/public, release/private, release/schema.sql
+npm run test:api                # API tests (needs PHP + MySQL; see docs/DEPLOYMENT.md)
+npm run build                   # → release/recportal.tar.gz
+npm run deploy                  # manual deploy over SSH (normally CI does this)
 ```
 
 Applicant data must never be committed. `*.csv` is git-ignored, and so is `backend/private/config.php`.

@@ -1,5 +1,5 @@
 -- AIUBCC Recruitment — database schema
--- Import once into a fresh MySQL/MariaDB database via phpMyAdmin → Import.
+-- Applied automatically by private/migrate.php on deploy.
 -- Requires MySQL 5.7+ or MariaDB 10.2+.
 
 SET NAMES utf8mb4;

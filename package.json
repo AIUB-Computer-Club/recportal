@@ -5,6 +5,11 @@
   "scripts": {
     "dev": "npm run dev --prefix frontend",
     "lint": "npm run lint --prefix frontend",
-    "build": "node scripts/package.mjs"
+    "build": "node scripts/package.mjs",
+    "deploy": "node scripts/deploy.mjs",
+    "test:api": "bash tests/run-api-tests.sh"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

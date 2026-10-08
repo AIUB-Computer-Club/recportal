@@ -1,59 +1,92 @@
-# Deploying to cPanel
+# Deployment
 
-Target: `https://recruitment.aiubcc.org`. The steps work for any subdomain.
+Live at **https://recportal.aiubcc.org**. Deploys are automatic: **push to `main` → tests run → if they pass, the site updates.** A failed deploy rolls itself back.
 
-## Server layout
+## How it works
 
 ```
-/home/<cpanel-user>/
-  recruitment.aiubcc.org/      ← document root of the subdomain  (= release/public)
-    index.html, assets/, .htaccess
-    api/*.php
-  recruitment_private/         ← NOT web-accessible              (= release/private)
-    bootstrap.php
-    config.php                 ← database credentials, created on the server
+git push main ──► GitHub Actions
+                   ├─ test:   lint, PHP syntax check, API tests against a real MariaDB, build bundle
+                   └─ deploy: scp bundle → server runs scripts/remote-deploy.sh
+                                ├─ back up current version
+                                ├─ update private code (config.php never touched)
+                                ├─ run new database migrations
+                                ├─ swap in the new public/ folder (cPanel PHP settings kept)
+                                └─ health check → roll back automatically if it fails
 ```
 
-If your document root is somewhere else (e.g. `public_html/recruitment`), edit the single path in `api/_init.php` so it points at `recruitment_private/bootstrap.php`.
+Pull requests run only the test job. You can also start a run by hand from the Actions tab ("Run workflow").
 
-## First deployment
+## Server layout (cPanel account `<user>`)
 
-1. **Subdomain:** in cPanel → Domains, create `recruitment.aiubcc.org`. Note its document root. Make sure SSL/TLS Status shows a valid AutoSSL certificate.
-2. **Database:**
-   1. In cPanel → MySQL Databases, create a database and a user, and give the user *All Privileges* on that database.
-   2. In phpMyAdmin, select the database → Import → `release/schema.sql`.
-3. **Build** (on your computer, repo root, Node 22+):
-   ```bash
-   npm install --prefix frontend
-   npm run build
-   ```
-4. **Upload** with File Manager. Upload `release/public.zip` / `release/private.zip` and extract them, or upload the folders directly:
-   - `release/public/*` goes into the subdomain document root. Show hidden files so you can see that `.htaccess` was uploaded.
-   - `release/private/*` goes into `/home/<cpanel-user>/recruitment_private/`.
-5. **Config:** in `recruitment_private/`, copy `config.php.example` to `config.php` and fill in the database name, user and password.
-6. **Super admin:** open `https://recruitment.aiubcc.org/api/install.php`, then create your account (password at least 10 characters).
-7. **Delete `api/install.php` from the server.**
-8. Sign in at `https://recruitment.aiubcc.org`. In the Admin panel, add one account per viva board.
+```
+~/public_html/recportal/       (also reachable as aiubcc.org/recportal/ — everything there returns 403)
+  .htaccess    no directory listing
+  public/      web root of recportal.aiubcc.org — refuses any other hostname
+  private/     bootstrap.php, migrate.php, create-admin.php, migrations/, config.php   (deny all)
+  backups/     public.prev/ + private.prev/ from the previous deploy                   (deny all)
+```
 
-## Updating the code later
+- Database: `<db_name>`, user `<db_user>`. The credentials exist only in `private/config.php` on the server.
+- PHP 8.2 (set in cPanel → MultiPHP Manager).
 
-Run `npm run build` again, then re-upload `release/public/*` (skip `api/install.php`) and `release/private/bootstrap.php`. Never overwrite `config.php`.
-If `schema.sql` changed, apply only the new statements in phpMyAdmin. Don't re-import the whole file over live data.
+## One-time setup (already done unless noted)
 
-## Smoke test after every deploy
+- [x] Subdomain `recportal.aiubcc.org` → `public_html/recportal/public`, PHP 8.2, AutoSSL
+- [x] Database + user + `private/config.php`
+- [x] Deploy key: a public key with the `restrict` option in `~/.ssh/authorized_keys` (comment `github-actions-recportal-deploy`)
+- [ ] **GitHub repo secrets.** In the repo, go to Settings → Secrets and variables → Actions → *New repository secret*:
 
-Without being signed in, these should all fail:
+  | Secret | Value |
+  |---|---|
+  | `DEPLOY_SSH_KEY` | the whole contents of `~/.ssh/recportal_deploy` (the private key, on the PC that created it) |
+  | `DEPLOY_KNOWN_HOSTS` | the contents of `~/.ssh/recportal_known_hosts` |
+  | `DEPLOY_SSH_HOST` | your-server.org |
+  | `DEPLOY_SSH_PORT` | your-ssh-port |
+  | `DEPLOY_SSH_USER` | your-ssh-user |
 
-| URL | Expected |
-|---|---|
-| `/api/applicants.php` | 401 |
-| `/api/evaluations.php` | 401 |
-| `/api/export.php` | 401 |
-| `/api/install.php` | 404 (deleted) |
-| `/api/_init.php` | 403 |
+- [ ] **Optional: an approval gate.** Settings → Environments → `production` → *Required reviewers*. With this on, every deploy waits for a click.
+- [ ] **First super admin.** Run this over SSH; it prompts for the password:
+  ```bash
+  ssh -t host php ~/public_html/recportal/private/create-admin.php <username> "Your Name"
+  ```
+  The same command resets the password of an existing account, for example if someone gets locked out. Board accounts are created in the web Admin panel.
 
-Then sign in and check that the dashboard loads and that a status change appears in a second browser within about 10 seconds.
+## Manual deploy (fallback)
 
-## Local development (optional)
+From the repo root, on a PC with the `aiubcc` SSH alias and Node 22+:
 
-The frontend dev server forwards `/api` to `http://localhost:8000`. To run the API locally, install PHP 8 and MySQL, create `backend/private/config.php`, copy `backend/api` and `backend/private` into the layout above, and serve it with `php -S localhost:8000`. If you don't need to touch the backend, you can test against the deployed server instead.
+```bash
+npm run deploy
+```
+
+This runs the same script the pipeline uses.
+
+## Rolling back by hand
+
+```bash
+ssh host
+cd ~/public_html/recportal
+mv public public.bad && mv backups/public.prev public
+```
+
+The database is not rolled back. Migrations should only add things (new tables or columns), so older code keeps working.
+
+## Database changes
+
+Add a new file `backend/private/migrations/002_<what>.sql`. It runs automatically on the next deploy, and once only. **Never edit a migration that has already been deployed.** End each statement with `;` at the end of a line.
+
+## Running the tests locally (XAMPP)
+
+Start MySQL in the XAMPP control panel, then:
+
+```bash
+npm install --prefix frontend
+PHP=/c/xampp/php/php.exe MYSQL=/c/xampp/mysql/bin/mysql.exe npm run test:api
+```
+
+The tests use `tests/fixtures/applicants.csv` (fake data) and a throwaway `recportal_test` database. **Never put real applicant data in the repo.**
+
+## Revoking pipeline access
+
+Remove the `github-actions-recportal-deploy` line from `~/.ssh/authorized_keys` on the server, and delete the GitHub secrets.

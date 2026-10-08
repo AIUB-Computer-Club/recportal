@@ -17,3 +17,6 @@ Thumbs.db
 .idea
 *.log
 *.local
+
+# Synthetic test data is fine to commit
+!tests/fixtures/*.csv

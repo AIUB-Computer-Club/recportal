@@ -1,5 +1,5 @@
 <?php
-// Shared setup for every API endpoint. Lives OUTSIDE the web root.
+// Shared setup for every API endpoint and CLI tool. Web access to this folder is denied.
 
 require_once __DIR__ . '/config.php';
 
@@ -10,32 +10,35 @@ const JSON_FLAGS = JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
 const APP_TIMEZONE = 'Asia/Dhaka';
 date_default_timezone_set(APP_TIMEZONE);
 
-header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
-header('X-Content-Type-Options: nosniff');
-header('X-Frame-Options: DENY');
-header('Referrer-Policy: same-origin');
+// Command-line tools (migrate.php, create-admin.php) reuse db() without HTTP setup.
+if (PHP_SAPI !== 'cli') {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: DENY');
+    header('Referrer-Policy: same-origin');
 
-set_exception_handler(function ($error) {
-    // Log the real reason for the server admin, never send it to the client.
-    error_log('[recruitment] ' . $error);
-    if (!headers_sent()) {
-        http_response_code(500);
-        header('Content-Type: application/json; charset=utf-8');
-    }
-    echo json_encode(array('error' => 'Server error. Please try again.'));
-    exit;
-});
+    set_exception_handler(function ($error) {
+        // Log the real reason for the server admin, never send it to the client.
+        error_log('[recruitment] ' . $error);
+        if (!headers_sent()) {
+            http_response_code(500);
+            header('Content-Type: application/json; charset=utf-8');
+        }
+        echo json_encode(array('error' => 'Server error. Please try again.'));
+        exit;
+    });
 
-session_name('aiubcc_recruit');
-session_set_cookie_params(array(
-    'lifetime' => 0,
-    'path' => '/',
-    'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
-    'httponly' => true,
-    'samesite' => 'Lax',
-));
-session_start();
+    session_name('aiubcc_recruit');
+    session_set_cookie_params(array(
+        'lifetime' => 0,
+        'path' => '/',
+        'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ));
+    session_start();
+}
 
 function db() {
     static $pdo = null;
