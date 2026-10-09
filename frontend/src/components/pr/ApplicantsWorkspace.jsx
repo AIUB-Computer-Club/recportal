@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Loader2, RefreshCw, Star } from 'lucide-react';
+import { ChevronDown, ChevronUp, Loader2, MessageSquare, RefreshCw, Star } from 'lucide-react';
 import { api } from '../../api';
 import { input, smallButton } from '../admin/ui';
 import ErrorText from '../admin/ErrorText';
 import { NewBadge } from '../admin/emails/Badges';
-import CallLog from './CallLog';
+import CallPanel from './CallPanel';
 import SlotsPanel from './SlotsPanel';
 import { CALL_OUTCOMES, EVALUATION_LABELS, outcomeInfo, slotName } from './constants';
 
@@ -16,11 +16,36 @@ const COLUMNS = [
   { key: 'department', label: 'Dept' },
   { key: 'shortlisted', label: 'Shortlist' },
   { key: 'slot', label: 'Slot' },
-  { key: 'lastCall', label: 'Last call' },
+  { key: 'callStatus', label: 'Call' },
   { key: 'status', label: 'Evaluation' }
 ];
 
 const EMPTY_FILTERS = { shortlist: 'all', slot: 'all', call: 'all', onlyNew: false, search: '' };
+
+function useIsDesktop() {
+  const query = '(min-width: 768px)';
+  const [isDesktop, setIsDesktop] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const update = () => setIsDesktop(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  return isDesktop;
+}
+
+function CallCell({ applicant }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <OutcomePill outcome={applicant.callStatus} />
+      {applicant.callNote && (
+        <span title={applicant.callNote} className="text-slate-400">
+          <MessageSquare className="w-3.5 h-3.5" aria-label={`Comment: ${applicant.callNote}`} />
+        </span>
+      )}
+    </span>
+  );
+}
 
 function OutcomePill({ outcome }) {
   const info = outcomeInfo(outcome);
@@ -37,6 +62,7 @@ export default function ApplicantsWorkspace() {
   const [selected, setSelected] = useState(() => new Set());
   const [expanded, setExpanded] = useState(null);
   const lastClicked = useRef(null);
+  const isDesktop = useIsDesktop();
 
   const load = useCallback(async () => {
     try {
@@ -60,12 +86,13 @@ export default function ApplicantsWorkspace() {
     if (!data) return [];
     const term = filters.search.trim().toLowerCase();
     const filtered = data.applicants.filter((a) => {
+      if (a.studentId === expanded) return true;
       if (filters.shortlist === 'yes' && !a.shortlisted) return false;
       if (filters.shortlist === 'no' && a.shortlisted) return false;
       if (filters.slot === 'none' && a.slotId) return false;
       if (filters.slot !== 'all' && filters.slot !== 'none' && String(a.slotId) !== filters.slot) return false;
-      if (filters.call === 'none' && a.lastCall) return false;
-      if (filters.call !== 'all' && filters.call !== 'none' && a.lastCall?.outcome !== filters.call) return false;
+      if (filters.call === 'none' && a.callStatus) return false;
+      if (filters.call !== 'all' && filters.call !== 'none' && a.callStatus !== filters.call) return false;
       if (filters.onlyNew && !a.isNew) return false;
       if (term && !(`${a.studentId} ${a.name} ${a.phone} ${a.email} ${a.department}`.toLowerCase().includes(term))) return false;
       return true;
@@ -76,23 +103,23 @@ export default function ApplicantsWorkspace() {
           return a.shortlisted ? 0 : 1;
         case 'slot':
           return a.slotId ? String(slotsById[a.slotId]?.position ?? 0).padStart(5, '0') : 'zzzzz';
-        case 'lastCall':
-          return a.lastCall?.outcome || 'zzzz';
+        case 'callStatus':
+          return a.callStatus || 'zzzz';
         default:
           return String(a[sort.key] ?? '').toLowerCase();
       }
     };
     // Ties fall back to student ID, the order PR works in.
     return [...filtered].sort((x, y) => (value(x) < value(y) ? -sort.dir : value(x) > value(y) ? sort.dir : x.studentId.localeCompare(y.studentId)));
-  }, [data, filters, sort, slotsById]);
+  }, [data, filters, sort, slotsById, expanded]);
 
   const counts = useMemo(() => {
     const list = data?.applicants || [];
     return {
       total: list.length,
       shortlisted: list.filter((a) => a.shortlisted).length,
-      confirmed: list.filter((a) => a.lastCall?.outcome === 'confirmed').length,
-      notCalled: list.filter((a) => a.shortlisted && !a.lastCall).length
+      confirmed: list.filter((a) => a.callStatus === 'confirmed').length,
+      notCalled: list.filter((a) => a.shortlisted && !a.callStatus).length
     };
   }, [data]);
 
@@ -135,6 +162,20 @@ export default function ApplicantsWorkspace() {
       setBusy(false);
     }
   };
+
+  // A call panel saved a status or comment: update that row right away (no full reload).
+  const applyCall = useCallback((studentId, call) => {
+    setData((current) =>
+      current && {
+        ...current,
+        applicants: current.applicants.map((a) =>
+          a.studentId === studentId
+            ? { ...a, callStatus: call.status, callNote: call.note, callBy: call.by, callAt: call.at, callChanges: a.callChanges + (call.status !== a.callStatus && call.status ? 1 : 0) }
+            : a
+        )
+      }
+    );
+  }, []);
 
   const setFilter = (key) => (e) => setFilters((f) => ({ ...f, [key]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
   const selectedIds = [...selected];
@@ -188,7 +229,7 @@ export default function ApplicantsWorkspace() {
           <option value="all">Any call status</option>
           <option value="none">Not called yet</option>
           {CALL_OUTCOMES.map((o) => (
-            <option key={o.value} value={o.value}>Last call: {o.label}</option>
+            <option key={o.value} value={o.value}>Call: {o.label}</option>
           ))}
         </select>
         <label className="flex items-center gap-2 text-xs text-slate-300 px-1">
@@ -228,18 +269,19 @@ export default function ApplicantsWorkspace() {
                 </select>
               </>
             )}
-            <label className="sr-only" htmlFor="pr-bulk-call">Log call outcome for selected</label>
+            <label className="sr-only" htmlFor="pr-bulk-call">Set call status for selected</label>
             <select
               id="pr-bulk-call"
               value=""
               disabled={busy}
-              onChange={(e) => e.target.value && act({ action: 'log_call', studentIds: selectedIds, outcome: e.target.value })}
+              onChange={(e) => e.target.value && act({ action: 'set_call', studentIds: selectedIds, status: e.target.value === 'clear' ? null : e.target.value })}
               className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs"
             >
-              <option value="">Log call outcome…</option>
+              <option value="">Set call status…</option>
               {CALL_OUTCOMES.map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
+              <option value="clear">Clear call status</option>
             </select>
             <button onClick={() => setSelected(new Set())} className="text-xs text-slate-400 hover:text-white">Clear</button>
           </>
@@ -249,8 +291,8 @@ export default function ApplicantsWorkspace() {
 
       <ErrorText>{error}</ErrorText>
 
-      {/* Desktop table */}
-      <div className="hidden md:block overflow-x-auto rounded-xl border border-slate-800">
+      {isDesktop ? (
+      <div className="overflow-x-auto rounded-xl border border-slate-800">
         <table className="w-full text-sm">
           <thead className="text-left text-xs uppercase tracking-wider text-slate-500 bg-slate-900">
             <tr>
@@ -291,8 +333,7 @@ export default function ApplicantsWorkspace() {
                   </td>
                   {hasSlots && <td className="py-2 px-3 text-xs text-slate-300 whitespace-nowrap">{a.slotId ? slotName(slotsById[a.slotId]) : <span className="text-slate-600">—</span>}</td>}
                   <td className="py-2 px-3">
-                    <OutcomePill outcome={a.lastCall?.outcome} />
-                    {a.callCount > 1 && <span className="ml-1 text-[11px] text-slate-500">×{a.callCount}</span>}
+                    <CallCell applicant={a} />
                   </td>
                   <td className="py-2 px-3 text-xs text-slate-400">{EVALUATION_LABELS[a.status] || a.status}</td>
                   <td className="py-2 px-3 text-right">
@@ -304,7 +345,7 @@ export default function ApplicantsWorkspace() {
                 {expanded === a.studentId && (
                   <tr>
                     <td colSpan={COLUMNS.length + 2} className="bg-slate-900/60 px-4 py-4">
-                      <CallLog applicant={a} onLogged={load} />
+                      <CallPanel key={a.studentId} applicant={a} onChanged={applyCall} />
                     </td>
                   </tr>
                 )}
@@ -313,9 +354,9 @@ export default function ApplicantsWorkspace() {
           </tbody>
         </table>
       </div>
-
-      {/* Phone layout: stacked cards */}
-      <ul className="md:hidden space-y-2">
+      ) : (
+      /* Phone layout: stacked cards */
+      <ul className="space-y-2">
         {rows.map((a, i) => (
           <li key={a.studentId} className={`rounded-xl border p-3 space-y-2 ${selected.has(a.studentId) ? 'border-blue-500/50 bg-blue-500/5' : 'border-slate-800 bg-slate-900'}`}>
             <div className="flex items-start gap-3">
@@ -324,7 +365,7 @@ export default function ApplicantsWorkspace() {
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-mono text-xs text-blue-300">{a.studentId}</span>
                   {a.isNew && <NewBadge />}
-                  <OutcomePill outcome={a.lastCall?.outcome} />
+                  <CallCell applicant={a} />
                 </div>
                 <p className="text-sm text-white">{a.name}</p>
                 <p className="text-xs text-slate-400">
@@ -343,7 +384,7 @@ export default function ApplicantsWorkspace() {
             </div>
             {expanded === a.studentId ? (
               <>
-                <CallLog applicant={a} onLogged={load} />
+                <CallPanel key={a.studentId} applicant={a} onChanged={applyCall} />
                 <button onClick={() => setExpanded(null)} className="text-xs text-slate-400">Close</button>
               </>
             ) : (
@@ -354,6 +395,7 @@ export default function ApplicantsWorkspace() {
           </li>
         ))}
       </ul>
+      )}
 
       {rows.length === 0 && <p className="text-sm text-slate-500 text-center py-8">No applicants match these filters.</p>}
     </div>

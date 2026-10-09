@@ -222,7 +222,7 @@ function describeFilter(filter, slots, campaigns) {
   if (filter.shortlisted) parts.push('shortlisted');
   if (filter.statuses?.length) parts.push(`evaluation: ${filter.statuses.map((s) => APPLICANT_STATUSES.find((x) => x.value === s)?.label || s).join(' / ')}`);
   if (filter.slotIds?.length) parts.push(`slots: ${filter.slotIds.map((id) => (id === 0 ? 'no slot' : slots.find((s) => s.id === id)?.label || '?')).join(', ')}`);
-  if (filter.callOutcomes?.length) parts.push(`last call: ${filter.callOutcomes.map((o) => (o === 'none' ? 'not called' : outcomeInfo(o)?.label || o)).join(' / ')}`);
+  if (filter.callOutcomes?.length) parts.push(`call status: ${filter.callOutcomes.map((o) => (o === 'none' ? 'not called' : outcomeInfo(o)?.label || o)).join(' / ')}`);
   return parts.length ? parts.join(' · ') : 'all applicants';
 }
 
@@ -348,7 +348,7 @@ function NewEmail({ slots, campaigns, onCancel, onPrepared }) {
               />
             )}
             <FilterChips
-              label="Last call"
+              label="Call status"
               options={[{ value: 'none', label: 'Not called' }, ...CALL_OUTCOMES.map((o) => ({ value: o.value, label: o.label }))]}
               selected={callOutcomes}
               onToggle={toggleIn(setCallOutcomes)}

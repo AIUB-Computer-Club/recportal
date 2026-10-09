@@ -38,6 +38,8 @@ const ACTION_LABELS = {
   shortlist_add: 'Shortlisted',
   shortlist_remove: 'Removed from shortlist',
   call: 'Phone call logged',
+  call_status: 'Call status changed',
+  call_note: 'Call comment edited',
   slot_create: 'Slot created',
   slot_update: 'Slot edited',
   slot_delete: 'Slot deleted',

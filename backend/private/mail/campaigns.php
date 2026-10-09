@@ -76,7 +76,7 @@ function season_recipients($seasonId, $filter = array()) {
         "SELECT a.student_id, a.full_name, a.email, a.data, a.raw, a.added_at, a.shortlisted, a.slot_id, a.is_removed,
                 COALESCE(e.status, 'unreviewed') AS status,
                 s.label AS slot_label, s.starts_at AS slot_starts_at, s.ends_at AS slot_ends_at, s.venue AS slot_venue,
-                (SELECT c.outcome FROM call_logs c WHERE c.season_id = a.season_id AND c.student_id = a.student_id ORDER BY c.id DESC LIMIT 1) AS last_call
+                a.call_status AS last_call
          FROM applicants a
          LEFT JOIN evaluations e ON e.season_id = a.season_id AND e.student_id = a.student_id
          LEFT JOIN slots s ON s.id = a.slot_id

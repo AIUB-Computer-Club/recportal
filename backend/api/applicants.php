@@ -36,7 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
 
     $stmt = $pdo->prepare(
         'SELECT a.data, a.added_at, s.id AS slot_id, s.label, s.starts_at, s.ends_at, s.venue, s.position AS slot_position,
-                (SELECT c.outcome FROM call_logs c WHERE c.season_id = a.season_id AND c.student_id = a.student_id ORDER BY c.id DESC LIMIT 1) AS last_call
+                a.call_status AS last_call
          FROM applicants a LEFT JOIN slots s ON s.id = a.slot_id
          WHERE a.season_id = ? AND a.is_removed = 0' . ($shortlistActive ? ' AND a.shortlisted = 1' : '') . '
          ORDER BY a.position, a.id'

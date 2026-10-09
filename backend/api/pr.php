@@ -78,16 +78,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         $stmt->execute(array($season['id']));
         $rows = $stmt->fetchAll();
 
-        // Latest call and number of calls per applicant.
-        $calls = $pdo->prepare(
-            "SELECT c.student_id, c.outcome, c.note, c.created_at, u.display_name, x.n
-             FROM call_logs c
-             JOIN (SELECT student_id, MAX(id) AS last_id, COUNT(*) AS n FROM call_logs WHERE season_id = ? GROUP BY student_id) x ON x.last_id = c.id
-             LEFT JOIN users u ON u.id = c.user_id"
+        // Current call status and comment live on the applicant row; call_logs is the history.
+        $callInfo = $pdo->prepare(
+            'SELECT a.student_id, a.call_status, a.call_note, a.call_updated_at, u.display_name
+             FROM applicants a LEFT JOIN users u ON u.id = a.call_updated_by
+             WHERE a.season_id = ? AND a.is_removed = 0'
         );
-        $calls->execute(array($season['id']));
-        $lastCall = array();
-        foreach ($calls->fetchAll() as $c) $lastCall[$c['student_id']] = $c;
+        $callInfo->execute(array($season['id']));
+        $call = array();
+        foreach ($callInfo->fetchAll() as $c) $call[$c['student_id']] = $c;
+        $changes = $pdo->prepare('SELECT student_id, COUNT(*) AS n FROM call_logs WHERE season_id = ? GROUP BY student_id');
+        $changes->execute(array($season['id']));
+        $changeCount = array();
+        foreach ($changes->fetchAll() as $c) $changeCount[$c['student_id']] = (int) $c['n'];
 
         $emails = $pdo->prepare("SELECT campaign_id, student_id, status FROM email_messages WHERE season_id = ? AND campaign_id IS NOT NULL AND status <> 'draft'");
         $emails->execute(array($season['id']));
@@ -100,7 +103,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         $applicants = array();
         foreach ($rows as $row) {
             $data = json_decode($row['data'], true) ?: array();
-            $call = isset($lastCall[$row['student_id']]) ? $lastCall[$row['student_id']] : null;
+            $c = $call[$row['student_id']];
             $applicants[] = array(
                 'studentId' => $row['student_id'],
                 'name' => $row['full_name'],
@@ -111,8 +114,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
                 'shortlisted' => (bool) $row['shortlisted'],
                 'slotId' => $row['slot_id'] !== null ? (int) $row['slot_id'] : null,
                 'status' => $row['status'],
-                'callCount' => $call ? (int) $call['n'] : 0,
-                'lastCall' => $call ? array('outcome' => $call['outcome'], 'note' => $call['note'], 'by' => $call['display_name'], 'at' => $call['created_at']) : null,
+                'callStatus' => $c['call_status'],
+                'callNote' => $c['call_note'],
+                'callBy' => $c['display_name'],
+                'callAt' => $c['call_updated_at'],
+                'callChanges' => isset($changeCount[$row['student_id']]) ? $changeCount[$row['student_id']] : 0,
+                // For pages loaded before 9 Oct's update (old fields, same meaning).
+                'callCount' => isset($changeCount[$row['student_id']]) ? $changeCount[$row['student_id']] : 0,
+                'lastCall' => $c['call_status'] ? array('outcome' => $c['call_status'], 'note' => $c['call_note'], 'by' => $c['display_name'], 'at' => $c['call_updated_at']) : null,
                 'emails' => isset($emailMap[$row['student_id']]) ? $emailMap[$row['student_id']] : new stdClass(),
             );
         }
@@ -158,17 +167,62 @@ if ($action === 'shortlist') {
     json_out(array('success' => true, 'count' => count($ids)));
 }
 
-if ($action === 'log_call') {
+// One current call status (or none) and one comment per applicant.
+//   set_call {studentIds[] | studentId, status?: outcome|null, note?: string}
+// Changing the status adds a row to call_logs (the history); setting the same status again does nothing.
+// log_call {outcome, note} is the older form, still accepted for pages loaded before the update.
+if ($action === 'set_call' || $action === 'log_call') {
     $ids = pr_student_ids($season['id'], isset($body['studentIds']) ? $body['studentIds'] : (isset($body['studentId']) ? array($body['studentId']) : null));
-    $outcome = isset($body['outcome']) ? (string) $body['outcome'] : '';
-    if (!in_array($outcome, CALL_OUTCOMES, true)) fail(422, 'Choose what happened on the call.');
-    $note = trim(isset($body['note']) ? (string) $body['note'] : '');
-    if (mb_strlen($note) > 1000) fail(422, 'Note is too long (max 1000 characters).');
+    if ($action === 'log_call') {
+        $body['status'] = isset($body['outcome']) ? $body['outcome'] : '';
+        if (isset($body['note']) && trim((string) $body['note']) === '') unset($body['note']);
+    }
+    $hasStatus = array_key_exists('status', $body);
+    $hasNote = array_key_exists('note', $body);
+    if (!$hasStatus && !$hasNote) fail(422, 'Nothing to save.');
+    $status = $hasStatus ? $body['status'] : null;
+    if ($hasStatus && $status !== null && !in_array($status, CALL_OUTCOMES, true)) fail(422, 'Choose what happened on the call.');
+    $note = $hasNote ? trim((string) $body['note']) : null;
+    if ($hasNote && mb_strlen($note) > 1000) fail(422, 'Comment is too long (max 1000 characters).');
+    if ($hasNote && count($ids) > 1) fail(422, 'Comments are saved one applicant at a time.');
 
-    $insert = $pdo->prepare('INSERT INTO call_logs (season_id, student_id, user_id, outcome, note) VALUES (?, ?, ?, ?, ?)');
-    foreach ($ids as $id) $insert->execute(array($season['id'], $id, $user['id'], $outcome, $note));
-    audit_bulk($user['id'], $season['id'], $ids, 'call', $outcome . ($note !== '' ? ': ' . $note : ''));
-    json_out(array('success' => true, 'count' => count($ids)));
+    $current = $pdo->prepare('SELECT call_status, call_note FROM applicants WHERE season_id = ? AND student_id = ? FOR UPDATE');
+    $setStatus = $pdo->prepare('UPDATE applicants SET call_status = ?, call_updated_by = ?, call_updated_at = NOW() WHERE season_id = ? AND student_id = ?');
+    $setNote = $pdo->prepare('UPDATE applicants SET call_note = ?, call_updated_by = ?, call_updated_at = NOW() WHERE season_id = ? AND student_id = ?');
+    $history = $pdo->prepare('INSERT INTO call_logs (season_id, student_id, user_id, outcome, note) VALUES (?, ?, ?, ?, ?)');
+
+    $pdo->beginTransaction();
+    $changedStatus = array();
+    foreach ($ids as $id) {
+        $current->execute(array($season['id'], $id));
+        $row = $current->fetch();
+        if ($hasNote && $note !== $row['call_note']) {
+            $setNote->execute(array($note, $user['id'], $season['id'], $id));
+            audit($user['id'], $season['id'], $id, 'call_note', $row['call_note'] !== '' ? $row['call_note'] : null, $note !== '' ? $note : null);
+        }
+        if ($hasStatus && $status !== $row['call_status']) {
+            $setStatus->execute(array($status, $user['id'], $season['id'], $id));
+            if ($status !== null) $history->execute(array($season['id'], $id, $user['id'], $status, $hasNote ? $note : $row['call_note']));
+            $changedStatus[] = $id;
+            if (count($ids) === 1) audit($user['id'], $season['id'], $id, 'call_status', $row['call_status'], $status);
+        }
+    }
+    if ($changedStatus && count($ids) > 1) {
+        audit_bulk($user['id'], $season['id'], $changedStatus, 'call_status', $status === null ? 'Cleared' : $status);
+    }
+    $pdo->commit();
+
+    $out = array('success' => true, 'count' => count($ids), 'changed' => count($changedStatus));
+    if (count($ids) === 1) {
+        $state = $pdo->prepare(
+            'SELECT a.call_status, a.call_note, a.call_updated_at, u.display_name FROM applicants a
+             LEFT JOIN users u ON u.id = a.call_updated_by WHERE a.season_id = ? AND a.student_id = ?'
+        );
+        $state->execute(array($season['id'], $ids[0]));
+        $s = $state->fetch();
+        $out['call'] = array('status' => $s['call_status'], 'note' => $s['call_note'], 'by' => $s['display_name'], 'at' => $s['call_updated_at']);
+    }
+    json_out($out);
 }
 
 // ---------- Slots ----------

@@ -452,20 +452,48 @@ r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'shortlist', s
 check('shortlist rejects unknown IDs', r.status === 404);
 r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'shortlist', studentIds: [a0], shortlisted: true }, csrf: false });
 check('PR actions need CSRF', r.status === 403);
-r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'log_call', studentId: a0, outcome: 'no_answer' } });
-check('log a call', r.status === 200);
-r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'log_call', studentId: a0, outcome: 'confirmed', note: 'Will come at 10:20' } });
-r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'log_call', studentId: a0, outcome: 'maybe' } });
-check('unknown call outcome rejected', r.status === 422);
-r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'log_call', studentIds: [a1, '24-59999-9'], outcome: 'switched_off' } });
-check('log call outcome in bulk', r.status === 200 && r.json.count === 2);
-r = await pr.req('/api/pr.php');
-const prA0 = r.json.applicants.find((a) => a.studentId === a0);
-check('latest call and count shown', prA0.shortlisted && prA0.callCount === 2 && prA0.lastCall.outcome === 'confirmed' && prA0.lastCall.by === 'PR One', JSON.stringify(prA0));
+// One current call status per applicant; a comment that saves on its own.
+const callOf = async (id) => (await pr.req('/api/pr.php')).json.applicants.find((a) => a.studentId === id);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'set_call', studentId: a0, status: 'no_answer' } });
+check('set a call status', r.status === 200 && r.json.call.status === 'no_answer' && r.json.call.by === 'PR One', r.text);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'set_call', studentId: a0, status: 'no_answer' } });
+check('same status again changes nothing', r.status === 200 && r.json.changed === 0);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'set_call', studentId: a0, status: 'other' } });
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'set_call', studentId: a0, status: 'switched_off' } });
+let callA0 = await callOf(a0);
+check('only the last tapped status is current', callA0.callStatus === 'switched_off' && callA0.callChanges === 3, JSON.stringify(callA0));
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'set_call', studentId: a0, note: 'Asked to call after 5 pm' } });
+callA0 = await callOf(a0);
+check('comment saves on its own, status kept', callA0.callNote === 'Asked to call after 5 pm' && callA0.callStatus === 'switched_off' && callA0.callChanges === 3);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'set_call', studentId: a0, status: null } });
+callA0 = await callOf(a0);
+check('status can be cleared, comment kept', callA0.callStatus === null && callA0.callNote === 'Asked to call after 5 pm' && callA0.lastCall === null);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'set_call', studentId: a0, status: 'confirmed', note: 'Will come at 10:20' } });
+callA0 = await callOf(a0);
+check('status and comment together', callA0.callStatus === 'confirmed' && callA0.callNote === 'Will come at 10:20');
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'set_call', studentId: a0, status: 'maybe' } });
+check('unknown call status rejected', r.status === 422);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'set_call', studentId: a0 } });
+check('nothing to save is rejected', r.status === 422);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'set_call', studentIds: [a1, '24-59999-9'], note: 'x' } });
+check('comments are one applicant at a time', r.status === 422);
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'set_call', studentIds: [a1, '24-59999-9'], status: 'switched_off' } });
+check('set call status in bulk', r.status === 200 && r.json.count === 2 && r.json.changed === 2);
+r = await board.req('/api/pr.php', { method: 'POST', body: { action: 'set_call', studentId: a0, status: 'declined' } });
+check('board cannot change call status', r.status === 403);
 r = await pr.req(`/api/pr.php?view=calls&studentId=${a0}`);
-check('call history newest first', r.json.calls.length === 2 && r.json.calls[0].note === 'Will come at 10:20');
-r = await admin.req('/api/audit.php?action=call');
-check('calls appear in activity log', r.json.entries.length === 3 && r.json.entries.some((e) => e.userName === 'PR One'));
+check('history keeps every status change, newest first', r.json.calls.length === 4 && r.json.calls[0].outcome === 'confirmed' && r.json.calls[0].note === 'Will come at 10:20', JSON.stringify(r.json.calls));
+r = await admin.req('/api/audit.php?action=call_status');
+check('status changes appear in activity log', r.json.entries.length === 6 && r.json.entries.some((e) => e.userName === 'PR One'), r.json.entries.length);
+r = await admin.req('/api/audit.php?action=call_note');
+check('comment edits appear in activity log', r.json.entries.length === 2);
+
+// Pages loaded before the update still send the older log_call; it must keep working.
+const legacyId = prList.map((a) => a.studentId).find((id) => ![a0, a1, '24-59999-9', '24-58888-8'].includes(id));
+r = await pr.req('/api/pr.php', { method: 'POST', body: { action: 'log_call', studentId: legacyId, outcome: 'call_back', note: 'old page' } });
+const legacy = await callOf(legacyId);
+check('old log_call still saves status and note', r.status === 200 && legacy.callStatus === 'call_back' && legacy.callNote === 'old page' && legacy.lastCall.outcome === 'call_back' && legacy.callCount === 1, JSON.stringify(legacy));
+await pr.req('/api/pr.php', { method: 'POST', body: { action: 'set_call', studentId: legacyId, status: null, note: '' } });
 
 // --- PR and email: prepare and test freely, Send only when allowed ---
 r = await pr.req('/api/email-templates.php');
