@@ -25,11 +25,92 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['view']) && $_GET['view'
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $user = require_user();
+    // Board access control: Boards can NEVER download the full applicant list.
+    // Enforce this before checking active season so boards always get 403.
+    if ($user['role'] === 'board' && !isset($_GET['q']) && !isset($_GET['id'])) {
+        fail(403, 'Boards cannot fetch the full applicant list. Please search for an applicant by name or student ID.');
+    }
+
     $season = season_for_request($user);
     if (!$season) json_out(array('season' => null, 'applicants' => array()));
 
     $info = season_upload_info($season['id']);
-    // Once PR has shortlisted anyone, the viva dashboard shows only the shortlist.
+
+    // Board access control: strictly limited to searching or fetching shortlisted applicants.
+    if ($user['role'] === 'board') {
+
+        // Single applicant fetch by ID
+        if (isset($_GET['id'])) {
+            $studentId = trim((string) $_GET['id']);
+            $stmt = $pdo->prepare(
+                'SELECT a.data, a.added_at, a.shortlisted, a.is_removed, s.id AS slot_id, s.label, s.starts_at, s.ends_at, s.venue, s.position AS slot_position,
+                        a.call_status AS last_call
+                 FROM applicants a LEFT JOIN slots s ON s.id = a.slot_id
+                 WHERE a.season_id = ? AND a.student_id = ?'
+            );
+            $stmt->execute(array($season['id'], $studentId));
+            $row = $stmt->fetch();
+
+            if (!$row || $row['is_removed'] || !$row['shortlisted']) {
+                fail(404, 'Applicant not found or not on the viva shortlist.');
+            }
+
+            $applicant = json_decode($row['data'], true);
+            unset($applicant['email'], $applicant['phone'], $applicant['contactNumber'], $applicant['emergencyContact']);
+            $applicant['isNew'] = is_new_applicant($row['added_at'], $info);
+            $applicant['slot'] = $row['slot_id'] ? array(
+                'id' => (int) $row['slot_id'],
+                'label' => $row['label'],
+                'startsAt' => $row['starts_at'],
+                'endsAt' => $row['ends_at'],
+                'venue' => $row['venue'],
+                'position' => (int) $row['slot_position'],
+            ) : null;
+            $applicant['phoneConfirmed'] = $row['last_call'] === 'confirmed';
+
+            json_out(array('season' => $season, 'applicant' => $applicant));
+        }
+
+        // Search shortlisted applicants
+        $q = trim((string) $_GET['q']);
+        if (mb_strlen($q) < 3 && !preg_match('/^\d{2}/', $q)) {
+            fail(422, 'Search query must be at least 3 characters or start with student batch.');
+        }
+
+        audit($user['id'], $season['id'], null, 'search_applicants', null, mb_substr($q, 0, 50));
+
+        $like = '%' . $q . '%';
+        $stmt = $pdo->prepare(
+            'SELECT a.data, a.added_at, s.id AS slot_id, s.label, s.starts_at, s.ends_at, s.venue, s.position AS slot_position,
+                    a.call_status AS last_call
+             FROM applicants a LEFT JOIN slots s ON s.id = a.slot_id
+             WHERE a.season_id = ? AND a.is_removed = 0 AND a.shortlisted = 1
+               AND (a.student_id LIKE ? OR a.full_name LIKE ?)
+             ORDER BY a.position, a.id
+             LIMIT 10'
+        );
+        $stmt->execute(array($season['id'], $like, $like));
+        $applicants = array();
+        foreach ($stmt->fetchAll() as $row) {
+            $applicant = json_decode($row['data'], true);
+            unset($applicant['email'], $applicant['phone'], $applicant['contactNumber'], $applicant['emergencyContact']);
+            $applicant['isNew'] = is_new_applicant($row['added_at'], $info);
+            $applicant['slot'] = $row['slot_id'] ? array(
+                'id' => (int) $row['slot_id'],
+                'label' => $row['label'],
+                'startsAt' => $row['starts_at'],
+                'endsAt' => $row['ends_at'],
+                'venue' => $row['venue'],
+                'position' => (int) $row['slot_position'],
+            ) : null;
+            $applicant['phoneConfirmed'] = $row['last_call'] === 'confirmed';
+            $applicants[] = $applicant;
+        }
+
+        json_out(array('season' => $season, 'applicants' => $applicants, 'shortlistActive' => true));
+    }
+
+    // Super admin and PR: Full applicant list
     $count = $pdo->prepare('SELECT COUNT(*) FROM applicants WHERE season_id = ? AND is_removed = 0 AND shortlisted = 1');
     $count->execute(array($season['id']));
     $shortlistActive = (int) $count->fetchColumn() > 0;

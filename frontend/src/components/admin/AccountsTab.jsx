@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, KeyRound, Pencil, Power, UserPlus, X } from 'lucide-react';
+import { Check, KeyRound, Pencil, Power, UserPlus, X, Trash2 } from 'lucide-react';
 import { api } from '../../api';
 import { card, input, smallButton, primaryButton } from './ui';
 import ErrorText from './ErrorText';
@@ -165,13 +165,31 @@ export default function AccountsTab({ currentUser }) {
                       <KeyRound className="w-3.5 h-3.5" /> Reset password
                     </button>
                     {u.id !== currentUser.id && (
-                      <button
-                        disabled={busy}
-                        onClick={() => run({ action: 'set_active', id: u.id, active: !u.active }, `"${u.username}" ${u.active ? 'disabled' : 'enabled'}.`)}
-                        className={`${smallButton} ${u.active ? 'border-rose-500/30 text-rose-300 hover:bg-rose-500/10' : 'border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10'}`}
-                      >
-                        <Power className="w-3.5 h-3.5" /> {u.active ? 'Disable' : 'Enable'}
-                      </button>
+                      <>
+                        <button
+                          disabled={busy}
+                          onClick={() => run({ action: 'set_active', id: u.id, active: !u.active }, `"${u.username}" ${u.active ? 'disabled' : 'enabled'}.`)}
+                          className={`${smallButton} ${u.active ? 'border-rose-500/30 text-rose-300 hover:bg-rose-500/10' : 'border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10'}`}
+                        >
+                          <Power className="w-3.5 h-3.5" /> {u.active ? 'Disable' : 'Enable'}
+                        </button>
+                        <button
+                          disabled={busy || !u.canDelete}
+                          onClick={() => {
+                            if (window.confirm(`Permanently delete account "${u.username}"? This cannot be undone.`)) {
+                              run({ action: 'delete', id: u.id }, `Account "${u.username}" deleted.`);
+                            }
+                          }}
+                          title={
+                            !u.canDelete
+                              ? 'Cannot delete: account has linked evaluations or calls. Disable instead.'
+                              : 'Permanently delete account'
+                          }
+                          className={`${smallButton} border-rose-500/30 text-rose-400 hover:bg-rose-500/10 disabled:opacity-30 disabled:hover:bg-transparent`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Delete
+                        </button>
+                      </>
                     )}
                   </div>
                 </td>

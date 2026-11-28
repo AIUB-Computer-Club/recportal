@@ -53,14 +53,20 @@ export const api = {
   logout: () => request('auth.php?action=logout', { method: 'POST', body: {} }),
 
   applicants: (seasonId) => request(`applicants.php${seasonId ? `?season=${seasonId}` : ''}`),
+  searchApplicants: (q, signal) => request(`applicants.php?q=${encodeURIComponent(q)}`, { signal }),
+  getApplicant: (id, signal) => request(`applicants.php?id=${encodeURIComponent(id)}`, { signal }),
   uploadApplicants: (payload) => request('applicants.php', { method: 'POST', body: payload }),
   lookupApplicant: (studentId) => request(`applicants.php?lookup=${encodeURIComponent(studentId)}`),
   removedApplicants: (seasonId) => request(`applicants.php?view=removed&season=${seasonId}`),
   restoreApplicants: (seasonId, studentIds) => request('applicants.php', { method: 'POST', body: { seasonId, action: 'restore', studentIds } }),
 
   evaluations: (signal) => request('evaluations.php', { signal }),
+  myEvaluations: (signal) => request('evaluations.php?mine=1', { signal }),
+  getEvaluation: (studentId, signal) => request(`evaluations.php?studentId=${encodeURIComponent(studentId)}`, { signal }),
   saveEvaluation: (studentId, changes) =>
     request('evaluations.php', { method: 'POST', body: { studentId, ...changes } }),
+  releaseEvaluation: (studentId) => request('evaluations.php', { method: 'POST', body: { action: 'release', studentId } }),
+  reassignEvaluation: (studentId, targetUserId) => request('evaluations.php', { method: 'POST', body: { action: 'reassign', studentId, targetUserId } }),
 
   seasons: () => request('seasons.php'),
   seasonAction: (body) => request('seasons.php', { method: 'POST', body }),

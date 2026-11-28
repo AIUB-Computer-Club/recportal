@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Loader2, CalendarOff, Inbox, Settings } from 'lucide-react';
+import { Loader2, CalendarOff, Inbox, Settings, Search } from 'lucide-react';
 import Navbar from './components/Navbar';
 import ApplicantCard from './components/ApplicantCard';
 import ApplicantListDrawer from './components/ApplicantListDrawer';
 import LoginScreen from './components/LoginScreen';
 import AdminPanel from './components/admin/AdminPanel';
+import SearchCorner from './components/SearchCorner';
 import { api, setCsrfToken, setUnauthorizedHandler } from './api';
 
 const POLL_INTERVAL_MS = 10000;
@@ -45,6 +46,7 @@ export default function App() {
   const isSignedIn = session.status === 'in';
   const isSuperAdmin = session.user?.role === 'super_admin';
   const isPR = session.user?.role === 'pr';
+  const isBoard = session.user?.role === 'board';
 
   const resetData = () => {
     setSeason(null);
@@ -82,36 +84,62 @@ export default function App() {
     setIsLoadingApplicants(true);
     setLoadError('');
     try {
-      const data = await api.applicants();
-      const list = data.applicants || [];
-      setSeason(data.season);
-      seasonIdRef.current = data.season?.id ?? null;
-      setApplicants(list);
-      setSelectedApplicant((current) => list.find((a) => a.id === current?.id) || list[0] || null);
-      setSearchTerm((current) => (list.some((a) => a.id === current) ? current : list[0]?.id || ''));
+      if (session.user?.role === 'board') {
+        const data = await api.myEvaluations();
+        const list = data.applicants || [];
+        setSeason(data.season);
+        seasonIdRef.current = data.season?.id ?? null;
+        setApplicants(list);
+        setEvaluations(data.evaluations || {});
+        if (list.length > 0) {
+          setSelectedApplicant((curr) => list.find((a) => a.id === curr?.id) || list[0]);
+          setSearchTerm((curr) => (list.some((a) => a.id === curr) ? curr : list[0].id));
+        }
+      } else if (session.user?.role === 'super_admin') {
+        const data = await api.applicants();
+        const list = data.applicants || [];
+        setSeason(data.season);
+        seasonIdRef.current = data.season?.id ?? null;
+        setApplicants(list);
+        setSelectedApplicant((current) => list.find((a) => a.id === current?.id) || list[0] || null);
+        setSearchTerm((current) => (list.some((a) => a.id === current) ? current : list[0]?.id || ''));
+      }
     } catch (err) {
       setLoadError(err.message);
     } finally {
       setIsLoadingApplicants(false);
     }
-  }, []);
+  }, [session.user?.role]);
 
   const refreshEvaluations = useCallback(async () => {
+    if (session.user?.role === 'pr') return;
     const pollSeq = ++pollSeqRef.current;
     const writeSeqAtStart = writeSeqRef.current;
     try {
-      const data = await api.evaluations();
-      if (pollSeq !== pollSeqRef.current || writeSeqAtStart !== writeSeqRef.current) return;
-      if ((data.season?.id ?? null) !== seasonIdRef.current) {
-        // The super admin switched the active season; reload everything.
-        loadApplicants();
+      if (session.user?.role === 'board') {
+        const data = await api.myEvaluations();
+        if (pollSeq !== pollSeqRef.current || writeSeqAtStart !== writeSeqRef.current) return;
+        if ((data.season?.id ?? null) !== seasonIdRef.current) {
+          loadApplicants();
+        }
+        setEvaluations((prev) => ({ ...prev, ...(data.evaluations || {}) }));
+        if (data.applicants) {
+          setApplicants(data.applicants);
+        }
+        setSync({ lastSyncedAt: new Date(), error: '' });
+      } else if (session.user?.role === 'super_admin') {
+        const data = await api.evaluations();
+        if (pollSeq !== pollSeqRef.current || writeSeqAtStart !== writeSeqRef.current) return;
+        if ((data.season?.id ?? null) !== seasonIdRef.current) {
+          loadApplicants();
+        }
+        setEvaluations(data.evaluations || {});
+        setSync({ lastSyncedAt: new Date(), error: '' });
       }
-      setEvaluations(data.evaluations || {});
-      setSync({ lastSyncedAt: new Date(), error: '' });
     } catch (err) {
       if (pollSeq === pollSeqRef.current) setSync((s) => ({ ...s, error: err.message }));
     }
-  }, [loadApplicants]);
+  }, [session.user?.role, loadApplicants]);
 
   // Load data whenever the dashboard is shown.
   useEffect(() => {
@@ -119,9 +147,9 @@ export default function App() {
     loadApplicants().then(refreshEvaluations);
   }, [isSignedIn, view, loadApplicants, refreshEvaluations]);
 
-  // Poll for other boards' changes while this tab is visible.
+  // Poll for changes while this tab is visible.
   useEffect(() => {
-    if (!isSignedIn || view !== 'dashboard') return;
+    if (!isSignedIn || view !== 'dashboard' || session.user?.role === 'pr') return;
     const tick = () => {
       if (document.visibilityState === 'visible') refreshEvaluations();
     };
@@ -131,12 +159,12 @@ export default function App() {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', tick);
     };
-  }, [isSignedIn, view, refreshEvaluations]);
+  }, [isSignedIn, view, session.user?.role, refreshEvaluations]);
 
   // A full student ID that is not in the list may belong to someone removed from it.
   useEffect(() => {
     const id = searchTerm.trim();
-    if (!isSignedIn || view !== 'dashboard' || !/^\d{2}-\d{5}-\d$/.test(id) || applicants.some((a) => a.id === id)) {
+    if (!isSignedIn || view !== 'dashboard' || isBoard || !/^\d{2}-\d{5}-\d$/.test(id) || applicants.some((a) => a.id === id)) {
       setRemovedNotice(null);
       return;
     }
@@ -148,7 +176,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [searchTerm, applicants, isSignedIn, view]);
+  }, [searchTerm, applicants, isSignedIn, view, isBoard]);
 
   // Start loading applicant photos as soon as the list is available.
   useEffect(() => {
@@ -180,6 +208,12 @@ export default function App() {
 
   const applyServerEvaluation = (studentId, evaluation) => {
     setEvaluations((current) => ({ ...current, [studentId]: evaluation }));
+    if (isBoard && selectedApplicant && selectedApplicant.id === studentId) {
+      setApplicants((prev) => {
+        if (prev.some((a) => a.id === studentId)) return prev;
+        return [selectedApplicant, ...prev];
+      });
+    }
     setSync({ lastSyncedAt: new Date(), error: '' });
   };
 
@@ -209,9 +243,43 @@ export default function App() {
     }
   };
 
-  const handleSelectApplicant = (app) => {
+  const handleSelectApplicant = useCallback(async (app) => {
     setSelectedApplicant(app);
-    if (app) setSearchTerm(app.id);
+    if (!app) return;
+    setSearchTerm(app.id);
+    if (isBoard) {
+      try {
+        const res = await api.getEvaluation(app.id);
+        if (res.locked) {
+          setEvaluations((current) => ({ ...current, [app.id]: { locked: true } }));
+        } else if (res.evaluation) {
+          setEvaluations((current) => ({ ...current, [app.id]: res.evaluation }));
+        } else {
+          setEvaluations((current) => ({ ...current, [app.id]: { status: 'unreviewed', note: '' } }));
+        }
+      } catch (err) {
+        setSync((s) => ({ ...s, error: `Could not load evaluation: ${err.message}` }));
+      }
+    }
+  }, [isBoard]);
+
+  const handleServerSearch = useCallback(async (query) => {
+    try {
+      const data = await api.searchApplicants(query);
+      return data.applicants || [];
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const handleReleaseEvaluation = async (studentId) => {
+    if (!window.confirm(`Release evaluation claim for ${studentId}? This allows another board to evaluate this applicant.`)) return;
+    try {
+      await api.releaseEvaluation(studentId);
+      refreshEvaluations();
+    } catch (err) {
+      alert(`Could not release claim: ${err.message}`);
+    }
   };
 
   const currentIndex = selectedApplicant ? applicants.findIndex((a) => a.id === selectedApplicant.id) : -1;
@@ -251,7 +319,30 @@ export default function App() {
         </EmptyState>
       );
     }
-    if (!applicants.length) {
+    if (!applicants.length && !selectedApplicant) {
+      if (isBoard) {
+        return (
+          <div className="max-w-2xl mx-auto my-12 bg-slate-900 border border-slate-800 rounded-3xl p-8 sm:p-12 text-center space-y-4 shadow-2xl">
+            <div className="w-16 h-16 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center mx-auto">
+              <Search className="w-8 h-8" />
+            </div>
+            <h2 className="text-xl font-bold text-white">Search for a Shortlisted Candidate</h2>
+            <p className="text-sm text-slate-400 max-w-md mx-auto leading-relaxed">
+              Type a Student ID (e.g. <span className="text-blue-400 font-mono">24-59312-3</span>) or name to begin evaluation. Candidates you evaluate will appear here.
+            </p>
+            <div className="pt-2 max-w-sm mx-auto">
+              <SearchCorner
+                applicants={[]}
+                selectedApplicant={selectedApplicant}
+                onSelectApplicant={handleSelectApplicant}
+                searchTerm={searchTerm}
+                setSearchTerm={setSearchTerm}
+                onServerSearch={handleServerSearch}
+              />
+            </div>
+          </div>
+        );
+      }
       return (
         <EmptyState icon={Inbox} title={`No applicants in ${season.name} yet`}>
           <p>{isSuperAdmin ? 'Upload the applicant CSV for this season in the admin panel.' : 'The super admin has not uploaded the applicant list yet.'}</p>
@@ -272,9 +363,9 @@ export default function App() {
         onPrevious={handlePrevious}
         onNext={handleNext}
         hasPrevious={currentIndex > 0}
-        hasNext={currentIndex < applicants.length - 1}
-        currentIndex={currentIndex}
-        totalCount={applicants.length}
+        hasNext={currentIndex >= 0 && currentIndex < applicants.length - 1}
+        currentIndex={currentIndex >= 0 ? currentIndex : 0}
+        totalCount={applicants.length > 0 ? applicants.length : (selectedApplicant ? 1 : 0)}
         status={selectedEvaluation?.status || 'unreviewed'}
         onStatusChange={handleStatusChange}
         note={selectedEvaluation?.note || ''}
@@ -285,6 +376,9 @@ export default function App() {
         onSelectApplicant={handleSelectApplicant}
         searchTerm={searchTerm}
         setSearchTerm={setSearchTerm}
+        onServerSearch={isBoard ? handleServerSearch : null}
+        isSuperAdmin={isSuperAdmin}
+        onReleaseEvaluation={isSuperAdmin ? handleReleaseEvaluation : null}
       />
       </>
     );
@@ -314,7 +408,7 @@ export default function App() {
                     Season: <strong className="text-slate-200">{season.name}</strong>
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono font-medium">
-                    {applicants.length} {applicants.length === 1 ? 'applicant' : 'applicants'}
+                    {isBoard ? `${applicants.length} evaluated by you` : `${applicants.length} ${applicants.length === 1 ? 'applicant' : 'applicants'}`}
                   </span>
                 </div>
                 <SyncIndicator sync={sync} onRetry={refreshEvaluations} />
@@ -336,6 +430,7 @@ export default function App() {
         selectedApplicant={selectedApplicant}
         onSelectApplicant={handleSelectApplicant}
         applicantStatuses={statusMap}
+        title={isBoard ? 'My Evaluated Candidates' : 'All Applicants'}
       />
     </div>
   );

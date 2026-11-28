@@ -46,7 +46,14 @@ export default function Navbar({ user, seasonName, applicantCount, view, onOpenL
 
         {/* Actions */}
         <nav className="flex flex-wrap items-center justify-center gap-2.5" aria-label="Sections">
-          {view === 'dashboard' && applicantCount > 0 && (
+          {view === 'dashboard' && user?.role === 'board' && (
+            <button onClick={onOpenList} className={buttonClass}>
+              <Users className="w-3.5 h-3.5 text-emerald-400" />
+              <span>My Evaluations ({applicantCount})</span>
+            </button>
+          )}
+
+          {view === 'dashboard' && user?.role === 'super_admin' && applicantCount > 0 && (
             <button onClick={onOpenList} className={buttonClass}>
               <Users className="w-3.5 h-3.5 text-blue-400" />
               <span>All Applicants ({applicantCount})</span>

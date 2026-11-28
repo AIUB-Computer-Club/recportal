@@ -15,9 +15,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const csvText = readFileSync(join(here, 'fixtures', 'applicants.csv'), 'utf8');
 
 let failures = 0;
+const failedList = [];
 const check = (name, cond, extra = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : '  ' + extra}`);
-  if (!cond) failures++;
+  if (!cond) {
+    failures++;
+    failedList.push(`${name}${extra ? ' (' + extra + ')' : ''}`);
+  }
 };
 
 class Client {
@@ -101,17 +105,19 @@ check('create board user', r.status === 200, r.text);
 r = await board.login('board1', 'boardpass1');
 check('board login', r.status === 200 && r.json.user.role === 'board');
 r = await board.req('/api/applicants.php');
-check('board sees nothing before activation', r.status === 200 && r.json.season === null);
+check('board cannot fetch full applicant list -> 403', r.status === 403);
 
 r = await admin.req('/api/seasons.php', { method: 'POST', body: { action: 'activate', id: seasonId } });
 check('activate season', r.status === 200);
-r = await board.req('/api/applicants.php');
-check(`board sees ${uploadedCount} applicants`, r.json.applicants.length === uploadedCount, r.json.applicants.length);
+r = await admin.req('/api/applicants.php');
+check(`admin sees ${uploadedCount} applicants`, r.json.applicants.length === uploadedCount, r.json.applicants.length);
 check('applicant data intact (name, image, no _raw)', r.json.applicants[0].fullName === applicants[0].fullName && r.json.applicants[0].imageUrl === applicants[0].imageUrl && !('_raw' in r.json.applicants[0]));
 check('order preserved', r.json.applicants.map((a) => a.id).join() === applicants.filter((a) => a.id).map((a) => a.id).filter((id, i, arr) => arr.indexOf(id) === i).join());
 
 // --- board permissions ---
 for (const [name, call] of [
+  ['board full applicants -> 403', () => board.req('/api/applicants.php')],
+  ['board full evaluations -> 403', () => board.req('/api/evaluations.php')],
   ['board upload -> 403', () => board.req('/api/applicants.php', { method: 'POST', body: { seasonId, applicants } })],
   ['board export -> 403', () => board.req(`/api/export.php?season=${seasonId}`)],
   ['board seasons -> 403', () => board.req('/api/seasons.php')],
@@ -121,8 +127,25 @@ for (const [name, call] of [
   check(name, r.status === 403, r.status);
 }
 
-// --- evaluations ---
+// --- board search and evaluations ---
 const a0 = applicants[0].id, a1 = applicants[1].id, last = applicants[applicants.length - 1].id;
+
+// Before shortlisting, search returns empty and evaluate is rejected:
+r = await board.req('/api/applicants.php?q=Rahim');
+check('board search non-shortlisted -> empty', r.status === 200 && r.json.applicants.length === 0);
+r = await board.req('/api/evaluations.php', { method: 'POST', body: { studentId: a0, status: 'selected' } });
+check('board cannot evaluate non-shortlisted applicant -> 403', r.status === 403);
+
+// Shortlist a0, a1, last:
+await admin.req('/api/pr.php', { method: 'POST', body: { action: 'shortlist', studentIds: [a0, a1, last], shortlisted: true } });
+
+// Now board search works and contact details are masked:
+r = await board.req('/api/applicants.php?q=Rahim');
+check('board search returns shortlisted applicant', r.status === 200 && r.json.applicants.some((a) => a.id === a0));
+const searchA0 = r.json.applicants.find((a) => a.id === a0);
+check('board search masks email and phone', searchA0 && !('email' in searchA0) && !('phone' in searchA0) && !('contactNumber' in searchA0));
+
+// Board evaluates a0:
 r = await board.req('/api/evaluations.php', { method: 'POST', body: { studentId: a0, status: 'selected' } });
 check('board sets status', r.status === 200 && r.json.evaluation.status === 'selected' && r.json.evaluation.updatedBy === 'Board 1', r.text);
 r = await board.req('/api/evaluations.php', { method: 'POST', body: { studentId: a0, note: 'Good communicator — বাংলা ✓' } });
@@ -135,25 +158,53 @@ r = await board.req('/api/evaluations.php', { method: 'POST', body: { studentId:
 check('unknown applicant -> 404', r.status === 404);
 r = await board.req('/api/evaluations.php', { method: 'POST', body: { clearAll: true } });
 check('clearAll no longer works', r.status === 422);
+
+// Evaluation locking across boards:
+const board2 = new Client();
+await admin.req('/api/users.php', { method: 'POST', body: { action: 'create', username: 'board2', displayName: 'Board 2', password: 'boardpass2' } });
+await board2.login('board2', 'boardpass2');
+r = await board2.req(`/api/evaluations.php?studentId=${a0}`);
+check('board2 sees evaluation locked with no notes', r.json.locked === true && r.json.evaluation === null);
+r = await board2.req('/api/evaluations.php', { method: 'POST', body: { studentId: a0, status: 'rejected' } });
+check('board2 cannot evaluate claimed applicant -> 403', r.status === 403);
+
+// Super admin sees who evaluated:
+r = await admin.req('/api/evaluations.php');
+check('admin sees board evaluations with board name', r.json.evaluations[a0]?.status === 'selected' && r.json.evaluations[a0]?.evaluatedByName === 'Board 1');
+
+// Super admin can release claim:
+r = await admin.req('/api/evaluations.php', { method: 'POST', body: { action: 'release', studentId: a0 } });
+check('super admin can release claim', r.status === 200);
+r = await board2.req('/api/evaluations.php', { method: 'POST', body: { studentId: a0, status: 'selected', note: 'Re-evaluated by Board 2' } });
+check('board2 can claim after release', r.status === 200 && r.json.evaluation.status === 'selected');
+
+// Restore original evaluation on a0 so downstream tests (export and restore) see Board 1 and the original note:
+await admin.req('/api/evaluations.php', { method: 'POST', body: { action: 'release', studentId: a0 } });
+await board.req('/api/evaluations.php', { method: 'POST', body: { studentId: a0, status: 'selected', note: 'Good communicator — বাংলা ✓' } });
+
+// Board 1 evaluates last:
 await board.req('/api/evaluations.php', { method: 'POST', body: { studentId: last, status: 'rejected', note: 'will be removed' } });
 r = await admin.req('/api/evaluations.php');
 check('admin sees board evaluations', r.json.evaluations[a0]?.status === 'selected');
+
+// Reset temporary shortlist so re-upload, season isolation, and add-mode tests see the full unfiltered list:
+await admin.req('/api/pr.php', { method: 'POST', body: { action: 'shortlist', studentIds: [a0, a1, last], shortlisted: false } });
 
 // --- re-upload: modify one, remove last ---
 const modified = applicants.slice(0, -1).map((a) => (a.id === a1 ? { ...a, department: 'CHANGED' } : a));
 r = await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'v2.csv', applicants: modified, mode: 'replace', dryRun: true } });
 check('re-upload preview: 1 removed, 0 added', r.json.removed === 1 && r.json.added === 0, JSON.stringify(r.json).slice(0, 200));
 await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'v2.csv', applicants: modified, mode: 'replace' } });
-r = await board.req('/api/applicants.php');
+r = await admin.req('/api/applicants.php');
 check('removed applicant hidden', r.json.applicants.length === uploadedCount - 1 && !r.json.applicants.some((a) => a.id === last));
 check('modified data updated', r.json.applicants.find((a) => a.id === a1).department === 'CHANGED');
-r = await board.req('/api/evaluations.php');
+r = await admin.req('/api/evaluations.php');
 check('evaluations kept after re-upload', r.json.evaluations[a0].status === 'selected');
 r = await board.req('/api/evaluations.php', { method: 'POST', body: { studentId: last, status: 'selected' } });
 check('cannot evaluate removed applicant', r.status === 404);
 r = await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'v3.csv', applicants } });
 check('re-adding restores applicant', r.json.restored === 1);
-r = await board.req('/api/evaluations.php');
+r = await admin.req('/api/evaluations.php');
 check('restored applicant keeps old evaluation', r.json.evaluations[last]?.note === 'will be removed');
 
 // --- rejected rows ---
@@ -178,10 +229,12 @@ r = await admin.req('/api/seasons.php', { method: 'POST', body: { action: 'creat
 const season2 = r.json.id;
 await admin.req('/api/seasons.php', { method: 'POST', body: { action: 'activate', id: season2 } });
 r = await board.req('/api/applicants.php');
-check('new active season is empty for board', r.json.season.name === 'Spring 27' && r.json.applicants.length === 0);
-r = await board.req(`/api/applicants.php?season=${seasonId}`);
+check('board still blocked from full applicant list in new season', r.status === 403);
+r = await board.req('/api/applicants.php?q=Rahim');
+check('new active season search is empty for board', r.json.season.name === 'Spring 27' && r.json.applicants.length === 0);
+r = await board.req(`/api/applicants.php?q=Rahim&season=${seasonId}`);
 check('board cannot read old season via ?season=', r.json.season.id === season2 && r.json.applicants.length === 0);
-r = await board.req('/api/evaluations.php');
+r = await board.req('/api/evaluations.php?mine=1');
 check('old evaluations not visible in new season', Object.keys(r.json.evaluations).length === 0);
 r = await admin.req(`/api/applicants.php?season=${seasonId}`);
 check('super admin can still read old season', r.json.applicants.length === uploadedCount);
@@ -221,6 +274,20 @@ r = await admin.req('/api/users.php', { method: 'POST', body: { action: 'update'
 check('cannot demote yourself', r.status === 422);
 r = await board.req('/api/users.php', { method: 'POST', body: { action: 'update', id: b1.id, displayName: 'Hacked' } });
 check('board cannot edit accounts', r.status === 403);
+
+// --- account deletion and integrity guard ---
+r = await admin.req('/api/users.php', { method: 'POST', body: { action: 'delete', id: b1.id } });
+check('cannot delete account with evaluations -> 409', r.status === 409);
+r = await admin.req('/api/users.php', { method: 'POST', body: { action: 'delete', id: self.id } });
+check('cannot delete yourself -> 422', r.status === 422);
+
+r = await admin.req('/api/users.php', { method: 'POST', body: { action: 'create', username: 'temp_board', displayName: 'Temp', password: 'temppass123' } });
+const tempUser = (await admin.req('/api/users.php')).json.users.find((u) => u.username === 'temp_board');
+check('unused user canDelete is true', tempUser.canDelete === true);
+r = await admin.req('/api/users.php', { method: 'POST', body: { action: 'delete', id: tempUser.id } });
+check('delete unused user -> 200', r.status === 200);
+r = await admin.req('/api/users.php');
+check('deleted user no longer listed', !r.json.users.some((u) => u.username === 'temp_board'));
 
 // --- season deletion ---
 r = await admin.req('/api/seasons.php', { method: 'POST', body: { action: 'create', name: 'Delete Me' } });
@@ -280,7 +347,7 @@ const newcomer = { ...applicants[2], id: '24-59999-9', rawId: '24-59999-9', full
 r = await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'late.csv', applicants: [newcomer], dryRun: true } });
 check('add mode is the default and removes nobody', r.json.mode === 'add' && r.json.added === 1 && r.json.removed === 0, JSON.stringify(r.json));
 r = await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'late.csv', applicants: [newcomer] } });
-r = await board.req('/api/applicants.php');
+r = await admin.req('/api/applicants.php');
 check('everyone kept after adding one', r.json.applicants.length === uploadedCount + 1);
 check('only the late applicant is marked new', r.json.applicants.filter((a) => a.isNew).map((a) => a.id).join() === '24-59999-9');
 check('late applicant goes to the end', r.json.applicants[r.json.applicants.length - 1].id === '24-59999-9');
@@ -295,6 +362,7 @@ const readMail = (id) => readFileSync(`${mailLogDir}/${id}.eml`, 'utf8');
 
 // Selected applicants: a0 already; add a1, the late comer, and the one with a broken email.
 const brokenMail = applicants.find((a) => a.email === 'not-an-email').id;
+await admin.req('/api/pr.php', { method: 'POST', body: { action: 'shortlist', studentIds: [a1, '24-59999-9', brokenMail], shortlisted: true } });
 for (const id of [a1, '24-59999-9', brokenMail]) {
   await board.req('/api/evaluations.php', { method: 'POST', body: { studentId: id, status: 'selected' } });
 }
@@ -362,7 +430,10 @@ let listed = r.json.campaigns.find((c) => c.id === campaignId);
 check('no one pending after sending (except skipped)', listed.pending === 1 && listed.counts.sent === draftCount, JSON.stringify(listed));
 const late2 = { ...newcomer, id: '24-58888-8', rawId: '24-58888-8', fullName: 'Second Late', firstName: 'Second', email: 'second.late@example.com', _raw: { ...newcomer._raw, ID: '24-58888-8', 'First Name (AIUB Format)': 'Second', 'Email Address': 'second.late@example.com' } };
 await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'late2.csv', applicants: [late2] } });
+await admin.req('/api/pr.php', { method: 'POST', body: { action: 'shortlist', studentIds: ['24-58888-8'], shortlisted: true } });
 await board.req('/api/evaluations.php', { method: 'POST', body: { studentId: '24-58888-8', status: 'selected' } });
+// Reset temporary shortlist before the PR workspace section tests shortlisting from scratch:
+await admin.req('/api/pr.php', { method: 'POST', body: { action: 'shortlist', studentIds: [a1, '24-59999-9', brokenMail, '24-58888-8'], shortlisted: false } });
 r = await admin.req('/api/email-campaigns.php');
 listed = r.json.campaigns.find((c) => c.id === campaignId);
 check('late applicant shows as pending and new', listed.pending === 2 && listed.pendingNew === 1, JSON.stringify(listed));
@@ -426,7 +497,7 @@ check('PR login, cannot send by default', r.status === 200 && r.json.user.role =
 r = await pr.req('/api/evaluations.php', { method: 'POST', body: { studentId: a0, status: 'rejected' } });
 check('PR cannot change evaluations', r.status === 403);
 r = await pr.req('/api/evaluations.php');
-check('PR can read evaluations', r.status === 200 && r.json.evaluations[a0].status === 'selected');
+check('PR cannot read evaluations', r.status === 403);
 for (const [name, call] of [
   ['PR cannot upload', () => pr.req('/api/applicants.php', { method: 'POST', body: { seasonId, applicants } })],
   ['PR cannot manage seasons', () => pr.req('/api/seasons.php')],
@@ -557,11 +628,11 @@ check('assign and unassign', r.json.applicants.find((a) => a.studentId === a0).s
 r = await board.req('/api/pr.php', { method: 'POST', body: { action: 'assign', studentIds: [a0], slotId: null } });
 check('board cannot change slots', r.status === 403);
 
-// --- board view: only the shortlist, with slot and phone confirmation ---
-r = await board.req('/api/applicants.php');
-check('board sees only shortlisted once a shortlist exists', r.json.shortlistActive === true && r.json.applicants.map((a) => a.id).sort().join() === [a0, a1].sort().join(), JSON.stringify(r.json.applicants.map((a) => a.id)));
+// --- board view: search shortlisted, with slot and phone confirmation ---
+r = await board.req('/api/applicants.php?q=Rahim');
+check('board search finds shortlisted applicant', r.json.shortlistActive === true && r.json.applicants.some((a) => a.id === a0));
 const boardA0 = r.json.applicants.find((a) => a.id === a0);
-check('board sees slot and phone confirmation', boardA0.slot?.label === 'Slot 2' && boardA0.slot.venue === 'D0201' && boardA0.phoneConfirmed === true, JSON.stringify(boardA0.slot));
+check('board sees slot and phone confirmation, masks contact info', boardA0.slot?.label === 'Slot 2' && boardA0.slot.venue === 'D0201' && boardA0.phoneConfirmed === true && !('email' in boardA0) && !('phone' in boardA0));
 
 // --- slot placeholders in emails ---
 r = await pr.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'preview', subject: 'x', body: '{{Slot}} | {{Slot Time}} | {{Slot Date}} | {{Venue}}', studentId: a0 } });
@@ -601,8 +672,8 @@ check('removing an emailed applicant is warned about', r.json.removed === 3 && w
 await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, fileName: 'without-a0.csv', applicants: keep, mode: 'replace' } });
 r = await admin.req(`/api/applicants.php?view=removed&season=${seasonId}`);
 check('removed list shows who and what they were sent', r.json.removed.length === 3 && r.json.removed.find((x) => x.studentId === a0).emails.includes('Viva slot') && r.json.removed[0].removedAt);
-r = await board.req(`/api/applicants.php?lookup=${a0}`);
-check('board lookup tells a removed applicant apart', r.json.removedMatch?.studentId === a0 && !r.json.applicants.some((a) => a.id === a0));
+r = await admin.req(`/api/applicants.php?lookup=${a0}`);
+check('admin lookup tells a removed applicant apart', r.json.removedMatch?.studentId === a0 && !r.json.applicants.some((a) => a.id === a0));
 r = await admin.req('/api/email-campaigns.php', { method: 'POST', body: { action: 'prepare', name: 'Viva cancelled', templateId, removedReceived: campaignId } });
 check('cancellation email drafts only removed people who got the email', r.status === 200 && r.json.drafts.map((d) => d.studentId).sort().join() === [a0, '24-58888-8', '24-59999-9'].sort().join(), JSON.stringify(r.json.drafts));
 runWorker();
@@ -613,10 +684,16 @@ r = await board.req('/api/evaluations.php', { method: 'POST', body: { studentId:
 check('removed applicant cannot be evaluated', r.status === 404);
 r = await admin.req('/api/applicants.php', { method: 'POST', body: { seasonId, action: 'restore', studentIds: [a0, '24-59999-9', '24-58888-8'] } });
 check('restore removed applicants', r.json.restored === 3);
-r = await board.req('/api/evaluations.php');
+r = await admin.req('/api/evaluations.php');
 check('restored applicant keeps evaluation and note', r.json.evaluations[a0].status === 'selected' && r.json.evaluations[a0].note.includes('Good communicator'));
 r = await pr.req('/api/applicants.php?view=removed&season=' + seasonId);
 check('PR cannot see removed list', r.status === 403);
+
+// --- PR cannot access evaluations ---
+r = await pr.req('/api/evaluations.php');
+check('PR blocked from GET evaluations -> 403', r.status === 403);
+r = await pr.req('/api/evaluations.php', { method: 'POST', body: { studentId: a0, status: 'rejected' } });
+check('PR blocked from POST evaluations -> 403', r.status === 403);
 
 // --- rate limiting is per username ---
 const attacker = new Client();
@@ -632,5 +709,10 @@ check('logout', r.status === 200);
 r = await board.req('/api/applicants.php');
 check('session gone after logout', r.status === 401);
 
+if (failures > 0) {
+  console.log('\n================== FAILED TESTS LIST ==================');
+  failedList.forEach((f, i) => console.log(`  [${i + 1}] ${f}`));
+  console.log('=======================================================\n');
+}
 console.log(`\n${failures === 0 ? 'ALL PASSED' : failures + ' FAILED'}`);
 process.exit(failures ? 1 : 0);

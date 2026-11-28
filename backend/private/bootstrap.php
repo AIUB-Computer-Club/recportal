@@ -206,3 +206,25 @@ function public_user($user) {
         'canSendEmail' => can_send_email($user),
     );
 }
+
+function user_linked_record_counts($userId) {
+    $pdo = db();
+    $userId = (int) $userId;
+
+    $evals = (int) $pdo->query("SELECT COUNT(*) FROM evaluations WHERE updated_by = $userId OR (evaluated_by IS NOT NULL AND evaluated_by = $userId)")->fetchColumn();
+    $calls = (int) $pdo->query("SELECT COUNT(*) FROM call_logs WHERE user_id = $userId")->fetchColumn();
+    $callUpdates = (int) $pdo->query("SELECT COUNT(*) FROM applicants WHERE call_updated_by = $userId")->fetchColumn();
+    $templates = (int) $pdo->query("SELECT COUNT(*) FROM email_templates WHERE created_by = $userId")->fetchColumn();
+    $campaigns = (int) $pdo->query("SELECT COUNT(*) FROM email_campaigns WHERE created_by = $userId")->fetchColumn();
+    $messages = (int) $pdo->query("SELECT COUNT(*) FROM email_messages WHERE created_by = $userId")->fetchColumn();
+
+    $total = $evals + $calls + $callUpdates + $templates + $campaigns + $messages;
+
+    return array(
+        'total' => $total,
+        'evaluations' => $evals,
+        'calls' => $calls + $callUpdates,
+        'emails' => $templates + $campaigns + $messages,
+    );
+}
+

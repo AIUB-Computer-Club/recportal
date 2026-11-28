@@ -8,7 +8,8 @@ export default function ApplicantListDrawer({
   applicants,
   selectedApplicant,
   onSelectApplicant,
-  applicantStatuses
+  applicantStatuses,
+  title = 'All Applicants'
 }) {
   const [filterDept, setFilterDept] = useState('ALL');
   const [filterStatus, setFilterStatus] = useState('ALL');
@@ -49,7 +50,7 @@ export default function ApplicantListDrawer({
         {/* Header */}
         <div className="p-6 border-b border-slate-800 flex items-center justify-between">
           <div>
-            <h3 className="text-lg font-bold text-white">All Applicants</h3>
+            <h3 className="text-lg font-bold text-white">{title}</h3>
             <p className="text-xs text-slate-400">
               Showing {filtered.length} of {applicants.length} candidates
             </p>

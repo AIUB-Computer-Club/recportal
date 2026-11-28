@@ -1,21 +1,52 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Search, X, User, ArrowRight, CornerDownLeft } from 'lucide-react';
+import { Search, X, User, ArrowRight, CornerDownLeft, Loader2 } from 'lucide-react';
 
 export default function SearchCorner({
-  applicants,
+  applicants = [],
   selectedApplicant,
   onSelectApplicant,
   searchTerm,
-  setSearchTerm
+  setSearchTerm,
+  onServerSearch
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
+  const [serverResults, setServerResults] = useState([]);
+  const [isSearching, setIsSearching] = useState(false);
   const containerRef = useRef(null);
   const inputRef = useRef(null);
 
-  // Filter applicants matching the search term
-  const filteredApplicants = React.useMemo(() => {
-    if (!searchTerm.trim()) return [];
+  // If onServerSearch is provided, search on server
+  useEffect(() => {
+    if (!onServerSearch) return;
+    const term = searchTerm.trim();
+    if (term.length < 3 && !/^\d{2}/.test(term)) {
+      setServerResults([]);
+      setIsSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setIsSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const results = await onServerSearch(term);
+        if (!cancelled) setServerResults(results || []);
+      } catch {
+        if (!cancelled) setServerResults([]);
+      } finally {
+        if (!cancelled) setIsSearching(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchTerm, onServerSearch]);
+
+  // Filter applicants matching the search term (unconditional hook call)
+  const localFiltered = React.useMemo(() => {
+    if (onServerSearch || !searchTerm.trim()) return [];
     
     const term = searchTerm.toLowerCase().trim();
     const digitsTerm = term.replace(/\D/g, '');
@@ -29,7 +60,9 @@ export default function SearchCorner({
 
       return idMatch || rawIdMatch || digitsMatch || nameMatch || deptMatch;
     }).slice(0, 8); // show up to top 8 suggestions
-  }, [applicants, searchTerm]);
+  }, [applicants, searchTerm, onServerSearch]);
+
+  const filteredApplicants = onServerSearch ? serverResults : localFiltered;
 
   // Handle hotkey '/' or 'Ctrl+K'
   useEffect(() => {
@@ -75,12 +108,14 @@ export default function SearchCorner({
     setIsOpen(true);
     setHighlightedIndex(0);
 
-    // If exact match exists, highlight immediately
-    const exact = applicants.find(
-      (a) => a.id.toLowerCase() === value.toLowerCase() || a.rawId?.toLowerCase() === value.toLowerCase()
-    );
-    if (exact) {
-      onSelectApplicant(exact);
+    // If exact match exists in local applicants, highlight immediately
+    if (!onServerSearch) {
+      const exact = applicants.find(
+        (a) => a.id.toLowerCase() === value.toLowerCase() || a.rawId?.toLowerCase() === value.toLowerCase()
+      );
+      if (exact) {
+        onSelectApplicant(exact);
+      }
     }
   };
 
@@ -131,6 +166,9 @@ export default function SearchCorner({
 
         {/* Right tools inside input */}
         <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center gap-1.5">
+          {isSearching && (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
+          )}
           {searchTerm ? (
             <button
               onClick={clearSearch}
@@ -216,7 +254,7 @@ export default function SearchCorner({
               })
             ) : (
               <div className="p-4 text-center text-xs text-slate-400">
-                No applicant found matching &ldquo;<span className="text-blue-400 font-mono">{searchTerm}</span>&rdquo;
+                {isSearching ? 'Searching shortlisted applicants…' : <>No applicant found matching &ldquo;<span className="text-blue-400 font-mono">{searchTerm}</span>&rdquo;</>}
               </div>
             )}
           </div>

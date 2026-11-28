@@ -57,7 +57,7 @@ $stmt = db()->prepare(
     'SELECT a.student_id, a.raw, a.is_removed, e.status, e.note, e.updated_at, u.display_name
      FROM applicants a
      LEFT JOIN evaluations e ON e.season_id = a.season_id AND e.student_id = a.student_id
-     LEFT JOIN users u ON u.id = e.updated_by
+     LEFT JOIN users u ON u.id = COALESCE(e.evaluated_by, e.updated_by)
      WHERE a.season_id = ?
      ORDER BY a.is_removed, a.position, a.id'
 );

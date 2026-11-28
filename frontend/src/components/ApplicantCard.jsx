@@ -21,7 +21,8 @@ import {
   BookmarkCheck,
   Eye,
   EyeOff,
-  Loader2
+  Loader2,
+  Lock
 } from 'lucide-react';
 import ImageViewerModal from './ImageViewerModal';
 import SearchCorner from './SearchCorner';
@@ -55,7 +56,10 @@ export default function ApplicantCard({
   selectedApplicant,
   onSelectApplicant,
   searchTerm,
-  setSearchTerm
+  setSearchTerm,
+  onServerSearch,
+  isSuperAdmin,
+  onReleaseEvaluation
 }) {
   const [copiedField, setCopiedField] = useState(null);
   const [imageModalOpen, setImageModalOpen] = useState(false);
@@ -143,35 +147,56 @@ export default function ApplicantCard({
           </button>
           {/* Status Selector & Print, immediately after Next */}
           <div className="flex items-center gap-3 ml-1">
-          <div className="flex items-center gap-1.5">
-            <BookmarkCheck className="w-4 h-4 text-slate-400" />
-            <select
-              value={status || 'unreviewed'}
-              onChange={(e) => onStatusChange?.(e.target.value)}
-              className="text-xs bg-slate-900 border border-slate-700 text-slate-200 rounded-lg px-2.5 py-1.5 outline-none focus:border-blue-500 cursor-pointer"
-            >
-              {statusOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            {evaluationMeta?.updatedBy && (
-              <span className="text-[11px] text-slate-400 whitespace-nowrap" title={evaluationMeta.updatedAt || ''}>
-                by {evaluationMeta.updatedBy}
-                {evaluationMeta.updatedAt && ` · ${formatTime(evaluationMeta.updatedAt)}`}
+            {evaluationMeta?.locked ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-500/15 border border-amber-500/30 text-amber-300 rounded-lg text-xs font-semibold">
+                <Lock className="w-3.5 h-3.5" /> Evaluated by another board
               </span>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <BookmarkCheck className="w-4 h-4 text-slate-400" />
+                <select
+                  value={status || 'unreviewed'}
+                  onChange={(e) => onStatusChange?.(e.target.value)}
+                  className="text-xs bg-slate-900 border border-slate-700 text-slate-200 rounded-lg px-2.5 py-1.5 outline-none focus:border-blue-500 cursor-pointer"
+                >
+                  {statusOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                {evaluationMeta?.updatedBy && (
+                  <span className="text-[11px] text-slate-400 whitespace-nowrap" title={evaluationMeta.updatedAt || ''}>
+                    by {evaluationMeta.updatedBy}
+                    {evaluationMeta.updatedAt && ` · ${formatTime(evaluationMeta.updatedAt)}`}
+                  </span>
+                )}
+                {isSuperAdmin && evaluationMeta?.evaluatedByName && (
+                  <span className="text-[11px] text-slate-400 whitespace-nowrap flex items-center gap-1">
+                    (Board: <strong className="text-slate-300">{evaluationMeta.evaluatedByName}</strong>)
+                    {onReleaseEvaluation && (
+                      <button
+                        type="button"
+                        onClick={() => onReleaseEvaluation(applicant.id)}
+                        className="text-[11px] text-amber-400 hover:text-amber-300 underline ml-1"
+                        title="Release claim so other boards can evaluate"
+                      >
+                        Release
+                      </button>
+                    )}
+                  </span>
+                )}
+              </div>
             )}
-          </div>
 
-          <button
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-700/50 hover:bg-slate-700 rounded-lg transition-colors"
-            title="Print this profile"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            Print
-          </button>
+            <button
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-700/50 hover:bg-slate-700 rounded-lg transition-colors"
+              title="Print this profile"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Print
+            </button>
           </div>
         </div>
 
@@ -183,9 +208,22 @@ export default function ApplicantCard({
             onSelectApplicant={onSelectApplicant}
             searchTerm={searchTerm}
             setSearchTerm={setSearchTerm}
+            onServerSearch={onServerSearch}
           />
         </div>
       </div>
+
+      {evaluationMeta?.locked && (
+        <div className="bg-amber-950/40 border border-amber-500/40 rounded-2xl p-4 text-amber-200 text-sm flex items-start gap-3 shadow-lg">
+          <Lock className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-bold text-amber-300 text-sm">Already evaluated by another board</p>
+            <p className="text-xs text-amber-200/90 leading-relaxed">
+              This applicant has already been evaluated and claimed by another board. Each candidate is evaluated by only one board. If this applicant was evaluated in error, contact a super admin to release the claim.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Main Profile Header Card */}
       <div className="bg-gradient-to-br from-slate-800/90 via-slate-800/60 to-slate-900/80 border border-slate-700/80 rounded-3xl p-6 md:p-8 shadow-xl backdrop-blur-md relative overflow-hidden">
@@ -547,12 +585,20 @@ export default function ApplicantCard({
       </div>
 
       {/* Recruiter Notes Section */}
-      <NotesEditor
-        key={applicant.id}
-        studentId={applicant.id}
-        note={note}
-        onSave={(value) => onNoteSave(applicant.id, value)}
-      />
+      {evaluationMeta?.locked ? (
+        <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-400 space-y-1 print:hidden">
+          <Lock className="w-4 h-4 text-slate-500 mx-auto mb-1" />
+          <p className="font-medium text-slate-300">Evaluation notes are private</p>
+          <p className="text-[11px] text-slate-500">Only the interviewing board and super admin can view the assessment.</p>
+        </div>
+      ) : (
+        <NotesEditor
+          key={applicant.id}
+          studentId={applicant.id}
+          note={note}
+          onSave={(value) => onNoteSave(applicant.id, value)}
+        />
+      )}
 
       {/* Lightbox Modal */}
       <ImageViewerModal

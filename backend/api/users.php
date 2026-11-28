@@ -8,6 +8,7 @@ $pdo = db();
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $rows = $pdo->query("SELECT id, username, display_name, role, can_send_email, active, created_at FROM users ORDER BY FIELD(role, 'super_admin', 'pr', 'board'), username")->fetchAll();
     $users = array_map(function ($row) {
+        $counts = user_linked_record_counts($row['id']);
         return array(
             'id' => (int) $row['id'],
             'username' => $row['username'],
@@ -16,6 +17,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
             'canSendEmail' => $row['role'] === 'super_admin' || (bool) $row['can_send_email'],
             'active' => (bool) $row['active'],
             'createdAt' => $row['created_at'],
+            'canDelete' => $counts['total'] === 0,
+            'linkedCounts' => $counts,
         );
     }, $rows);
     json_out(array('users' => $users));
@@ -103,6 +106,24 @@ if ($action === 'set_active') {
     $active = !empty($body['active']) ? 1 : 0;
     $pdo->prepare('UPDATE users SET active = ? WHERE id = ?')->execute(array($active, $target['id']));
     audit($user['id'], null, null, $active ? 'user_activate' : 'user_deactivate', null, $target['username']);
+    json_out(array('success' => true));
+}
+
+if ($action === 'delete') {
+    $target = target_user(isset($body['id']) ? $body['id'] : 0);
+    if ((int) $target['id'] === $user['id']) fail(422, 'You cannot delete your own account.');
+
+    $counts = user_linked_record_counts($target['id']);
+    if ($counts['total'] > 0) {
+        $details = array();
+        if ($counts['evaluations'] > 0) $details[] = $counts['evaluations'] . ' evaluation(s)';
+        if ($counts['calls'] > 0) $details[] = $counts['calls'] . ' call log(s)';
+        if ($counts['emails'] > 0) $details[] = $counts['emails'] . ' email record(s)';
+        fail(409, 'Cannot delete account: this user has active records (' . implode(', ', $details) . '). Deactivate the account instead.');
+    }
+
+    $pdo->prepare('DELETE FROM users WHERE id = ?')->execute(array($target['id']));
+    audit($user['id'], null, null, 'user_delete', null, $target['username'] . ' (' . $target['role'] . ')');
     json_out(array('success' => true));
 }
 

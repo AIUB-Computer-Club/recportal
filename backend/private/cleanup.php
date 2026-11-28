@@ -6,8 +6,8 @@
 //   php private/cleanup.php --all-seasons             every season (and everything in them)
 //   php private/cleanup.php --templates               all email templates
 //   php private/cleanup.php --activity                activity log and failed-login records
-//   php private/cleanup.php --accounts --keep=admin1    all accounts except the ones listed (comma separated)
-//   php private/cleanup.php --everything --keep=admin1  all of the above
+//   php private/cleanup.php --accounts --keep=admin    all accounts except the ones listed (comma separated)
+//   php private/cleanup.php --everything --keep=admin  all of the above
 //
 // Add --yes to skip the confirmation (for scripts). Without it you must type DELETE.
 // Accounts listed in --keep are never removed, and the last super admin is always kept.

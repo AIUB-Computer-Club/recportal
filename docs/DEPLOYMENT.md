@@ -47,11 +47,11 @@ Cron (installed by every deploy; only lines ending in `# recportal-cron` are man
 
   | Secret | Value |
   |---|---|
-  | `DEPLOY_SSH_KEY` | the whole contents of `~/.ssh/recportal_deploy` (the private key, on the PC that created it) |
-  | `DEPLOY_KNOWN_HOSTS` | the contents of `~/.ssh/recportal_known_hosts` |
-  | `DEPLOY_SSH_HOST` | your-server.org |
-  | `DEPLOY_SSH_PORT` | your-ssh-port |
-  | `DEPLOY_SSH_USER` | your-ssh-user |
+  | `DEPLOY_SSH_KEY` | the whole contents of your deploy private key |
+  | `DEPLOY_KNOWN_HOSTS` | the known_hosts entry for the deployment server |
+  | `DEPLOY_SSH_HOST` | your server host or IP (e.g. `aiubcc.org`) |
+  | `DEPLOY_SSH_PORT` | your SSH port (e.g. `22` or custom port) |
+  | `DEPLOY_SSH_USER` | your SSH user account |
 
 - [ ] **Optional: an approval gate.** Settings → Environments → `production` → *Required reviewers*. With this on, every deploy waits for a click.
 - [x] **First super admin.** Run this over SSH; it prompts for the password:
@@ -84,7 +84,7 @@ php private/cleanup.php                                  # list the options
 php private/cleanup.php --season="Fall 2026-27"          # one season + its applicants, evaluations, slots, calls, emails
 php private/cleanup.php --activity                       # activity log + failed logins (also signs everyone out)
 php private/cleanup.php --accounts --keep=admin1,admin2   # every account except these
-php private/cleanup.php --everything --keep=admin1         # all of the above + templates; only "rion" remains
+php private/cleanup.php --everything --keep=admin1         # all of the above + templates; only "admin1" remains
 ```
 
 It always keeps at least one super admin, and it writes one "cleanup" entry to the activity log. Deleting a single season is also possible in Admin → Seasons (type the name to confirm).

@@ -64,7 +64,7 @@ jobs:
   deploy:
     name: Deploy to recportal.aiubcc.org
     needs: test
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository_owner == 'AIUB-Computer-Club'
     runs-on: ubuntu-latest
     environment:
       name: production
